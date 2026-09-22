@@ -16,11 +16,12 @@ import {
   reportIncomingSms,
   getQueueStatus,
 } from "../controllers/deviceAgentSms.controller";
+import { pairingLimiter } from "../middleware/authRateLimit.middleware";
 
 const router = Router();
 
 // Pairing is public (uses 6-digit code or QR)
-router.post("/pair", pairDevice);
+router.post("/pair", pairingLimiter, pairDevice);
 
 // All routes below require a valid device token
 router.use(authenticateDevice);

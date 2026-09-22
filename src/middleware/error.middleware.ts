@@ -99,7 +99,7 @@ export function errorMiddleware(
   res.status(statusCode).json({
     success: false,
     message,
-    details: isProduction && statusCode >= 500 ? undefined : details,
+    details: isProduction ? undefined : details,
     requestId,
   });
 }

@@ -21,8 +21,10 @@ import { refreshTokens } from "../controllers/token.controller";
 import { getCurrentUser } from "../controllers/user.controller";
 import {
   forgotLimiter,
+  loginLimiter,
   refreshLimiter,
   registerLimiter,
+  authRateLimiter,
 } from "../middleware/authRateLimit.middleware";
 import { authenticate } from "../middleware/auth.middleware";
 
@@ -36,11 +38,11 @@ const profileUpload = multer({
 });
 
 router.post("/register", registerLimiter, register);
-router.post("/verify-email", verifyEmail);
-router.post("/resend-verification", resendVerificationEmail);
+router.post("/verify-email", authRateLimiter, verifyEmail);
+router.post("/resend-verification", authRateLimiter, resendVerificationEmail);
 router.post("/forgot-password", forgotLimiter, forgotPassword);
 router.post("/reset-password", forgotLimiter, resetPassword);
-router.post("/login", login);
+router.post("/login", loginLimiter, login);
 router.post("/google", googleLogin);
 router.post("/refresh", refreshLimiter, refreshTokens);
 router.post("/logout", logout);

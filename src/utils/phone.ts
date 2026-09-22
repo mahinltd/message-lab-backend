@@ -8,7 +8,20 @@ export interface PhoneValidationResult {
   isValid: boolean;
   normalized: string | null;
   original: string;
+  kind?: "mobile" | "shortCode";
   reason?: string;
+}
+
+export const APPROVED_BD_SHORT_CODES = ["16222"] as const;
+
+export type RecipientKind = "mobile" | "shortCode";
+
+export function normalizeRecipient(input: string): PhoneValidationResult {
+  const original = input.trim();
+  if (APPROVED_BD_SHORT_CODES.includes(original as typeof APPROVED_BD_SHORT_CODES[number])) {
+    return { isValid: true, normalized: original, original, kind: "shortCode" };
+  }
+  return normalizeBdPhone(original);
 }
 
 /**
@@ -84,6 +97,7 @@ export function normalizeBdPhone(input: string): PhoneValidationResult {
     isValid: true,
     normalized,
     original,
+    kind: "mobile",
   };
 }
 
@@ -109,7 +123,7 @@ export function parseRecipientList(input: string): {
   const duplicates: string[] = [];
 
   for (const raw of rawNumbers) {
-    const result = normalizeBdPhone(raw);
+    const result = normalizeRecipient(raw);
 
     if (!result.isValid) {
       invalid.push({

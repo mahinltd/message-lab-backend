@@ -13,7 +13,7 @@ export function requestContextMiddleware(
     : headerValue;
 
   const requestId =
-    existingRequestId && existingRequestId.trim().length > 0
+    existingRequestId && /^[0-9a-f-]{36}$/i.test(existingRequestId.trim())
       ? existingRequestId.trim()
       : crypto.randomUUID();
 

@@ -4,9 +4,14 @@ import { ScheduledSms } from "../models/ScheduledSms";
 import { Device } from "../models/Device";
 import { SmsService } from "./sms.service";
 import { ApiError } from "../utils/ApiError";
+import { parseRecipientList } from "../utils/phone";
 
 export class ScheduledSmsService {
   static async create(userId: string, input: { deviceId?: string; recipients: string; messageBody: string; campaignName?: string; runAt: Date }, req: Request, idempotencyKey?: string) {
+    const parsed = parseRecipientList(input.recipients);
+    if (parsed.invalid.length > 0 || parsed.valid.length === 0) {
+      throw ApiError.badRequest("Recipients contain invalid or unsupported destinations");
+    }
     const device = await Device.findOne({ ...(input.deviceId ? { _id: input.deviceId } : {}), userId, status: { $in: ["active", "offline"] } });
     if (!device) throw ApiError.badRequest("The selected device is not available");
     if (idempotencyKey) {

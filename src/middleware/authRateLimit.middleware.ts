@@ -73,6 +73,13 @@ export const loginLimiter = createAuthLimiter({
   countOnlyFailures: true,
 });
 
+export const pairingLimiter = createAuthLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  keyPrefix: "rl:device-pairing",
+  countOnlyFailures: false,
+});
+
 export const registerLimiter = createAuthLimiter({
   windowMs: 15 * 60 * 1000,
   max: 5,
