@@ -7,6 +7,7 @@ import {
   deviceGatewaySchema,
   renameDeviceSchema,
   updateDeviceSimsSchema,
+  incomingSmsConsentSchema,
 } from "../validators/device.validator";
 import { ApiError } from "../utils/ApiError";
 
@@ -220,6 +221,37 @@ export const updateDeviceSimSettings = asyncHandler(
     const data = await DeviceService.updateDeviceSimSettings(
       req.device.deviceId,
       input,
+      req
+    );
+    res.status(200).json({ success: true, data });
+  }
+);
+
+export const getDeviceIncomingSmsConsent = asyncHandler(
+  async (req: Request, res: Response) => {
+    if (!req.device) {
+      throw ApiError.unauthorized("Device authentication required");
+    }
+
+    const data = await DeviceService.getIncomingSmsForwardingConsent(
+      req.device.userId,
+      req.device.deviceId
+    );
+    res.status(200).json({ success: true, data });
+  }
+);
+
+export const updateDeviceIncomingSmsConsent = asyncHandler(
+  async (req: Request, res: Response) => {
+    if (!req.device) {
+      throw ApiError.unauthorized("Device authentication required");
+    }
+
+    const input = incomingSmsConsentSchema.parse(req.body);
+    const data = await DeviceService.setIncomingSmsForwardingConsent(
+      req.device.userId,
+      req.device.deviceId,
+      input.enabled,
       req
     );
     res.status(200).json({ success: true, data });

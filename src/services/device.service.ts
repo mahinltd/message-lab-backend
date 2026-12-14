@@ -858,6 +858,20 @@ export class DeviceService {
     return { enabled: device.incomingSmsForwardingEnabled };
   }
 
+  static async getIncomingSmsForwardingConsent(
+    userId: string,
+    deviceId: string
+  ): Promise<{ enabled: boolean }> {
+    const device = await Device.findOne({ _id: deviceId, userId }).select(
+      "incomingSmsForwardingEnabled"
+    );
+    if (!device) {
+      throw ApiError.notFound("Device not found or does not belong to this account");
+    }
+
+    return { enabled: device.incomingSmsForwardingEnabled ?? false };
+  }
+
   /**
    * Disconnect a device (user-initiated).
    */

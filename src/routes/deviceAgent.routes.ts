@@ -8,6 +8,8 @@ import {
   renameAgentDevice,
   getDeviceSimSettings,
   updateDeviceSimSettings,
+  getDeviceIncomingSmsConsent,
+  updateDeviceIncomingSmsConsent,
 } from "../controllers/deviceAgent.controller";
 import { authenticateDevice } from "../middleware/deviceAuth.middleware";
 import {
@@ -43,6 +45,8 @@ router.patch("/gateway", updateDeviceGateway);
 router.patch("/device", renameAgentDevice);
 router.get("/sims", getDeviceSimSettings);
 router.patch("/sims", updateDeviceSimSettings);
+router.get("/incoming-sms-consent", getDeviceIncomingSmsConsent);
+router.patch("/incoming-sms-consent", updateDeviceIncomingSmsConsent);
 router.post("/gateway/enable", enableGateway);
 router.post("/gateway/disable", disableGateway);
 router.post("/heartbeat", sendHeartbeat);
