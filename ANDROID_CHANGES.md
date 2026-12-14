@@ -40,7 +40,7 @@
 
 ## Inbound SMS and consent
 
-- Forwarding is opt-in. The user enables it in the authenticated dashboard via `PATCH /api/v1/devices/:deviceId/incoming-sms-consent` with `{ "enabled": true }`; consent is off by default. Explain that received message text is stored encrypted and automatically deleted after 30 days. Disabling consent stops future uploads but does not delete prior messages.
+- Forwarding is opt-in and off by default. The app can read its own consent with `GET /api/v1/device-agent/incoming-sms-consent` and change it with `PATCH /api/v1/device-agent/incoming-sms-consent` using DeviceToken auth and `{ "enabled": true|false }`. The existing authenticated web route `PATCH /api/v1/devices/:deviceId/incoming-sms-consent` remains available. Explain that received message text is stored encrypted and automatically deleted after 30 days. Disabling consent stops future uploads but does not delete prior messages.
 - For reliable uploads, persist incoming messages locally until accepted and post batches to `POST /api/v1/device-agent/sms/inbound`:
 
   ```json
@@ -48,8 +48,8 @@
     "messages": [
       {
         "clientMessageId": "persistent-local-uuid",
-        "senderNumber": "+8801712345678",
-        "messageBody": "Message text",
+        "sender": "+8801712345678",
+        "body": "Message text",
         "receivedAt": "2026-09-07T19:00:00.000Z",
         "simSubscriptionId": "123"
       }
@@ -57,13 +57,13 @@
   }
   ```
 
-- Send 1–100 messages per batch. Reuse the same `clientMessageId` on retries; do not generate a new ID when retrying an upload. Remove a local item only after a successful response. A repeated ID returns the existing stored message ID.
+- Send 1–100 messages per batch. Reuse the same `clientMessageId` on retries; do not generate a new ID when retrying an upload. On success, the response data is `{ "accepted": ["persistent-local-uuid"], "rejected": [{ "clientMessageId": "bad-item", "reason": "INVALID_MESSAGE" }] }`. Remove only IDs listed in `accepted`; keep rejected items for correction or user resolution. Existing stored IDs are accepted again without creating a second record. A duplicate ID repeated within a batch is rejected as `DUPLICATE_CLIENT_MESSAGE_ID`.
 - Handle `403` as consent not enabled and `503` as encryption unavailable; pause uploads and preserve local unsent items. Do not include message bodies or OTPs in application logs, analytics, crash reports, or notification previews sent to the backend.
 
 ## Message log and retry
 
 - Use `GET /api/v1/device-agent/messages?filter=all&limit=30` and follow `nextCursor` for pagination. Supported filters are `all`, `sent`, `received`, and `failed`; optional `search` matches phone number or message text.
-- Display the server-provided `maskedText` and `type`; never reconstruct full text from a job payload or infer OTP status from text. OTP previews are hidden and digit sequences are redacted. "All" includes queued, processing, sending, unknown, and other job statuses.
+- Each item uses `address`, `preview`, `sim`, and `type` (as well as `id`, `direction`, `status`, `failureReason`, `timestamp`, and `canRetry`). Display the server-provided `preview`; never reconstruct full text from a job payload or infer OTP status from text. OTP previews are hidden and digit sequences are redacted. `sim` is the actual SIM subscription ID or `null`. "All" includes queued, processing, sending, unknown, and other job statuses.
 - Show Retry only when `canRetry` is true. Call `POST /api/v1/device-agent/messages/:id/retry`; an optional `Idempotency-Key` may be sent. A repeated tap must keep the same job ID and must not trigger a second SMS. OTP jobs, cancelled jobs, and non-failed jobs cannot be retried.
 - The owner web inbox is `GET /api/v1/sms/inbox`; deletion uses `DELETE /api/v1/sms/inbox/:id`. The Android upload endpoint is device-token authenticated and remains scoped to the paired device and its owner.
 

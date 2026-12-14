@@ -7,7 +7,7 @@ Backend API for MessageLab, a platform that uses a user's Android device and SIM
 - Node.js and TypeScript
 - Express 5
 - MongoDB with Mongoose
-- Upstash Redis for caching and queues
+- Self-hosted Redis over TCP (ioredis) for queues, rate limits, and cooldowns
 - Resend for transactional email
 - Cloudinary for image storage
 - JWT access and refresh tokens
@@ -18,7 +18,10 @@ Backend API for MessageLab, a platform that uses a user's Android device and SIM
 - Node.js 20 or newer
 - npm
 - MongoDB
-- Optional integrations: Upstash Redis, Resend, Cloudinary, and Google OAuth
+- Required services: MongoDB and self-hosted Redis
+- Optional integrations: Resend, Cloudinary, and Google OAuth
+
+Redis is configured only with `REDIS_URL`; no alternate provider or fallback is configured. Use private networking or TLS and password/ACL authentication. Redis-backed request checks fail closed when Redis is unavailable.
 
 ## Getting Started
 
@@ -34,7 +37,7 @@ Backend API for MessageLab, a platform that uses a user's Android device and SIM
    copy .env.example .env
    ```
 
-   On macOS or Linux, use `cp .env.example .env` instead. Set `MONGODB_URI` and `SESSION_SECRET` at minimum, then configure the integrations required by your deployment.
+   On macOS or Linux, use `cp .env.example .env` instead. Set `MONGODB_URI`, `REDIS_URL`, and `SESSION_SECRET` at minimum, then configure the integrations required by your deployment.
 
 3. Start the development server:
 

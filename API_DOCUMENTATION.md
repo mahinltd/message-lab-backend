@@ -63,7 +63,7 @@ MessageLab is a complete product-as-a-service platform that turns an Android sma
 | Runtime | Node.js + TypeScript |
 | Framework | Express.js |
 | Database | MongoDB (Mongoose) |
-| Cache / Queue | Upstash Redis |
+| Cache / Queue | Self-hosted Redis over TCP (ioredis) |
 | Email | Resend API |
 | Image Storage | Cloudinary |
 | Frontend Hosting | Vercel |
@@ -1088,7 +1088,16 @@ The Android job payload includes `simSubscriptionId`; a value of `null` means us
 
 ### 8.13 Incoming SMS Consent and Batch Upload
 
-The user must first enable forwarding with `PATCH /api/v1/devices/:deviceId/incoming-sms-consent`. The state is `incomingSmsForwardingEnabled` on device records and does not change when the device heartbeats.
+The user may control forwarding from the authenticated dashboard using `PATCH /api/v1/devices/:deviceId/incoming-sms-consent`. The paired app can also read and update its own consent state with DeviceToken authentication:
+
+```
+GET /api/v1/device-agent/incoming-sms-consent
+PATCH /api/v1/device-agent/incoming-sms-consent
+Authorization: DeviceToken <device-token>
+Content-Type: application/json
+```
+
+The `PATCH` body is `{ "enabled": true|false }`. The `GET` response and `PATCH` response are `{ "success": true, "data": { "enabled": true } }` (with the current or requested value). The app routes are scoped to the authenticated device and owner; the state does not change when the device heartbeats. Enabling requires `INCOMING_SMS_ENCRYPTION_KEY`.
 
 ```
 POST /api/v1/device-agent/sms/inbound
@@ -1101,8 +1110,8 @@ Content-Type: application/json
   "messages": [
     {
       "clientMessageId": "local-message-uuid",
-      "senderNumber": "+8801712345678",
-      "messageBody": "Message text",
+      "sender": "+8801712345678",
+      "body": "Message text",
       "receivedAt": "2026-09-07T19:00:00.000Z",
       "simSubscriptionId": "123"
     }
@@ -1110,7 +1119,7 @@ Content-Type: application/json
 }
 ```
 
-`messages` must contain 1–100 items. `clientMessageId` is required and unique per device; resubmitting an ID returns the existing message ID without creating a second record. The endpoint returns `403` if consent is off and `503` if encryption is unavailable. New message bodies are stored with AES-256-GCM using the server-managed `INCOMING_SMS_ENCRYPTION_KEY`; the key must be 64 hexadecimal characters. New records expire 30 days after upload. Message text is not logged or included in device/admin responses.
+`messages` must contain 1–100 items. Each `clientMessageId` is required and unique per device. The response is `{ "success": true, "data": { "accepted": ["local-message-uuid"], "rejected": [{ "clientMessageId": "bad-item", "reason": "INVALID_MESSAGE" }] } }`. `accepted` contains each stored ID once, including IDs already stored from a previous upload. `rejected` contains only IDs not stored. Reason codes are `INVALID_MESSAGE` and `DUPLICATE_CLIENT_MESSAGE_ID` (duplicate IDs within the same batch); message text is never included. If an ID is absent or invalid, the request returns `400` because the item cannot be identified safely. The endpoint returns `403` if consent is off and `503` if encryption is unavailable. New message bodies are stored with AES-256-GCM using the server-managed `INCOMING_SMS_ENCRYPTION_KEY`; the key must be 64 hexadecimal characters. New records expire 30 days after upload. Message text is not logged or included in device/admin responses.
 
 The legacy single-message route `POST /api/v1/device-agent/sms/incoming` remains available to old apps, but also requires consent and stores new messages encrypted with the same 30-day retention. It does not provide batch idempotency.
 
@@ -1123,7 +1132,7 @@ Authorization: DeviceToken <device-token>
 
 `filter` is `all`, `sent`, `received`, or `failed`; `limit` is 1–100. `all` includes queued, assigned, processing, sending, sent, failed, cancelled, and unknown job statuses, plus received messages. Search matches phone numbers or message text. Encrypted inbound text is decrypted only on the server for the owner-scoped search and response.
 
-Each item contains `id`, `direction`, `number`, `maskedText`, `status`, `failureReason`, `simSubscriptionId`, `timestamp`, `canRetry`, and `type` (`campaign`, `otp`, or `received`). Outgoing timestamps are job creation times; inbound timestamps are device-reported receive times. Digit sequences are redacted in previews; OTP message bodies and failure reasons are not returned. `nextCursor` is null when there are no more results.
+Each item contains `id`, `direction`, `address`, `preview`, `status`, `failureReason`, `sim`, `timestamp`, `canRetry`, and `type` (`campaign`, `otp`, or `received`). `address` is the phone number; `preview` is redacted text; `sim` is the actual SIM subscription ID or `null`. Outgoing timestamps are job creation times; inbound timestamps are device-reported receive times. Digit sequences are redacted in previews; OTP message bodies and failure reasons are not returned. `nextCursor` is null when there are no more results.
 
 ```
 POST /api/v1/device-agent/messages/:id/retry
@@ -2062,6 +2071,12 @@ Loop:
 
 ## 18. Environment Variables
 
+The application uses a single self-hosted Redis TCP connection configured with `REDIS_URL`. No alternate provider or fallback is configured. Provide this setting in every environment; if omitted, Redis-backed operations fail closed. Protect the Redis endpoint with a password/ACL and private networking or TLS (`rediss://`). Configure Redis persistence with AOF, `maxmemory-policy noeviction`, and service auto-restart. The backend logs an error when Redis becomes unavailable and logs recovery; `/api/v1/health` reports `redis: "connected"`, `"error"`, or `"not_configured"`. Redis-backed authentication, OTP, and rate-limit checks fail closed with `503` if Redis is unavailable.
+
+MongoDB remains the source of truth for SMS jobs. Startup recovery and a 30-second recovery scanner re-enqueue MongoDB jobs whose status is still `queued`, idempotently. Redis queue contents are not migrated or imported; cutover does not recover ephemeral Redis-only rate-limit/cooldown keys.
+
+Staging validation should cover Redis restart, Redis loss during a send, and an empty Redis dataset. Confirm the scanner re-enqueues MongoDB jobs still marked `queued`, while uncertain `processing`/`sending` jobs are not blindly resent; the Android app must retain its durable `jobId` de-duplication state. Also confirm protected operations return `503` while Redis is unavailable. For cutover, provision and secure self-hosted Redis, set `REDIS_URL` in the deployment environment, deploy the Redis client change, and verify `/api/v1/health`, Redis recovery logs, and queue recovery before enabling traffic. For rollback, redeploy the previous application version with that version's compatible Redis configuration restored; queued jobs remain in MongoDB and are rebuilt when its Redis connection is healthy. Do not copy raw Redis queue keys across client implementations.
+
 ## 19. Developer API and OTP Verification
 
 Developer API credentials are created through the authenticated developer endpoints:
@@ -2124,9 +2139,8 @@ COOKIE_SECRET=<long-random-string>
 JWT_ACCESS_SECRET=<long-random-string>
 JWT_REFRESH_SECRET=<long-random-string>
 
-# Upstash Redis
-UPSTASH_REDIS_REST_URL=<url>
-UPSTASH_REDIS_REST_TOKEN=<token>
+# Self-hosted Redis (use private networking or TLS and password/ACL authentication)
+REDIS_URL=redis://:replace-with-strong-password@127.0.0.1:6379
 
 # Incoming SMS encryption (64 hexadecimal characters)
 INCOMING_SMS_ENCRYPTION_KEY=<64-hex-character-key>
