@@ -112,9 +112,7 @@ export async function runVerificationReminderJob(): Promise<JobResult> {
         // Mark reminder as sent in Redis
         if (redis) {
           const reminderKey = `${REMINDER_KEY_PREFIX}${userId}:${reminderLevel}`;
-          await redis.set(reminderKey, "1", {
-            ex: 7 * 24 * 60 * 60, // 7 days
-          });
+          await redis.set(reminderKey, "1", "EX", 7 * 24 * 60 * 60);
         }
 
         logger.debug(`Verification reminder sent (${reminderLevel})`, {

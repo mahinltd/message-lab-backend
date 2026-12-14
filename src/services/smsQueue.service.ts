@@ -62,12 +62,13 @@ export class SmsQueueService {
 
     const queueKey = `${QUEUE_PREFIX}${deviceId}`;
     const membersKey = `${QUEUE_MEMBERS_PREFIX}${deviceId}`;
-    const addedCount = await runRedisCommand(() =>
-      redis.createScript<number>(ENQUEUE_SCRIPT).eval(
-        [queueKey, membersKey],
-        jobIds
-      )
+    const addedCountResult: unknown = await runRedisCommand(() =>
+      redis.eval(ENQUEUE_SCRIPT, 2, queueKey, membersKey, ...jobIds)
     );
+    const addedCount = Number(addedCountResult);
+    if (!Number.isSafeInteger(addedCount) || addedCount < 0) {
+      throw ApiError.serviceUnavailable("SMS queue returned an invalid enqueue result");
+    }
 
     if (addedCount > 0) {
       logger.info("Jobs enqueued", {
@@ -110,12 +111,13 @@ export class SmsQueueService {
       }
     }
 
-    const jobId = await runRedisCommand(() =>
-      redis.createScript<string | null>(POP_SCRIPT).eval(
-        [queueKey, membersKey],
-        []
-      )
+    const jobIdResult: unknown = await runRedisCommand(() =>
+      redis.eval(POP_SCRIPT, 2, queueKey, membersKey)
     );
+    if (jobIdResult !== null && typeof jobIdResult !== "string") {
+      throw ApiError.serviceUnavailable("SMS queue returned an invalid job ID");
+    }
+    const jobId = jobIdResult;
 
     if (!jobId) {
       return { jobId: null };
@@ -123,9 +125,12 @@ export class SmsQueueService {
 
     // Record send timestamp
     await runRedisCommand(() =>
-      redis.set(lastSendKey, String(Date.now()), {
-        ex: Math.ceil(env.SMS_MIN_DELAY_MS / 1000) + 60,
-      })
+      redis.set(
+        lastSendKey,
+        String(Date.now()),
+        "EX",
+        Math.ceil(env.SMS_MIN_DELAY_MS / 1000) + 60
+      )
     );
 
     return { jobId: String(jobId) };
@@ -160,10 +165,7 @@ export class SmsQueueService {
     const queueKey = `${QUEUE_PREFIX}${deviceId}`;
     const membersKey = `${QUEUE_MEMBERS_PREFIX}${deviceId}`;
     try {
-      await redis.createScript<number>(CLEAR_QUEUE_SCRIPT).eval(
-        [queueKey, membersKey],
-        []
-      );
+      await redis.eval(CLEAR_QUEUE_SCRIPT, 2, queueKey, membersKey);
     } catch {
       logger.warn("Redis queue cleanup failed; MongoDB cancellation state remains authoritative", {
         deviceId,
@@ -191,10 +193,7 @@ export class SmsQueueService {
 
     // SET NX with expiry
     const result = await runRedisCommand(() =>
-      redis.set(lockKey, "1", {
-        nx: true,
-        px: lockDurationMs,
-      })
+      redis.set(lockKey, "1", "PX", lockDurationMs, "NX")
     );
 
     return result === "OK";

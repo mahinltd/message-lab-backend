@@ -80,9 +80,7 @@ export class VerificationService {
     // Set cooldown in Redis
     if (redis) {
       const cooldownMinutes = env.EMAIL_VERIFICATION_RESEND_COOLDOWN_MINUTES;
-      await redis.set(cooldownKey, "1", {
-        ex: cooldownMinutes * 60,
-      });
+      await redis.set(cooldownKey, "1", "EX", cooldownMinutes * 60);
     }
 
     // Audit log

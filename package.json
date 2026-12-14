@@ -4,7 +4,7 @@
   "description": "Messages Lab backend",
   "main": "dist/server.js",
   "scripts": {
-    "test": "tsx --test src/utils/messagePrivacy.test.ts src/utils/messageLogPrivacy.test.ts src/utils/incomingSmsCrypto.test.ts src/models/IncomingSms.test.ts src/utils/timezone.test.ts src/utils/otpExpiration.test.ts src/utils/simSelection.test.ts src/utils/simSettings.test.ts src/middleware/deviceAgentRateLimit.middleware.test.ts src/middleware/error.middleware.test.ts src/validators/device.validator.test.ts src/validators/sms.validator.test.ts",
+    "test": "tsx --test src/utils/messagePrivacy.test.ts src/utils/messageLogPrivacy.test.ts src/utils/incomingSmsCrypto.test.ts src/models/IncomingSms.test.ts src/lib/redis.test.ts src/utils/timezone.test.ts src/utils/otpExpiration.test.ts src/utils/simSelection.test.ts src/utils/simSettings.test.ts src/middleware/deviceAgentRateLimit.middleware.test.ts src/middleware/error.middleware.test.ts src/validators/device.validator.test.ts src/validators/sms.validator.test.ts",
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "postinstall": "npm run build",
@@ -19,7 +19,6 @@
   "private": "true",
   "dependencies": {
     "@types/multer": "^2.2.0",
-    "@upstash/redis": "^1.38.4",
     "bcryptjs": "^3.0.3",
     "cloudinary": "^2.11.0",
     "cookie-parser": "^1.4.7",
@@ -29,6 +28,7 @@
     "express-rate-limit": "^8.7.0",
     "google-auth-library": "^11.0.2",
     "helmet": "^8.3.0",
+    "ioredis": "^6.1.1",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.9.5",
     "morgan": "^1.12.0",

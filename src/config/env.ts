@@ -42,9 +42,7 @@ const envSchema = z.object({
   JWT_ACCESS_SECRET: optionalSecret,
   JWT_REFRESH_SECRET: optionalSecret,
 
-  UPSTASH_REDIS_REST_URL: optionalUrl,
-  UPSTASH_REDIS_REST_TOKEN: optionalString,
-  UPSTASH_REDIS_URL: optionalString,
+  REDIS_URL: optionalUrl,
   INCOMING_SMS_ENCRYPTION_KEY: z.preprocess(
     (value) => (value === "" ? undefined : value),
     z.string().regex(/^[0-9a-fA-F]{64}$/).optional()

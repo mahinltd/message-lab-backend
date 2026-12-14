@@ -91,7 +91,7 @@ call npm pkg set "scripts.start=node dist/server.js"
 call npm pkg set "scripts.typecheck=tsc --noEmit"
 
 echo Installing runtime dependencies...
-call npm install express cors helmet morgan dotenv mongoose @upstash/redis resend cloudinary zod bcryptjs cookie-parser express-rate-limit
+call npm install express cors helmet morgan dotenv mongoose ioredis resend cloudinary zod bcryptjs cookie-parser express-rate-limit
 if errorlevel 1 (
     echo Runtime dependency installation failed.
     pause
@@ -131,7 +131,7 @@ if not exist src\emails\templates\accountUpdate.ts call :create_placeholder "src
 if not exist src\jobs\index.ts call :create_placeholder "src\jobs\index.ts" "Background job exports will be defined here."
 if not exist src\jobs\smsQueue.ts call :create_placeholder "src\jobs\smsQueue.ts" "SMS queue processing logic will be implemented here."
 if not exist src\lib\mongodb.ts call :create_placeholder "src\lib\mongodb.ts" "MongoDB connection logic will be implemented here."
-if not exist src\lib\redis.ts call :create_placeholder "src\lib\redis.ts" "Upstash Redis client logic will be implemented here."
+if not exist src\lib\redis.ts call :create_placeholder "src\lib\redis.ts" "Self-hosted Redis client logic will be implemented here."
 if not exist src\lib\cloudinary.ts call :create_placeholder "src\lib\cloudinary.ts" "Cloudinary upload logic will be implemented here."
 if not exist src\lib\resend.ts call :create_placeholder "src\lib\resend.ts" "Resend email client logic will be implemented here."
 if not exist src\middleware\auth.middleware.ts call :create_placeholder "src\middleware\auth.middleware.ts" "Authentication middleware will be implemented here."

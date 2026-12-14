@@ -3,7 +3,7 @@ import http from "http";
 import app from "./app";
 import { env } from "./config/env";
 import { connectDatabase, disconnectDatabase } from "./lib/mongodb";
-import { initializeRedis } from "./lib/redis";
+import { disconnectRedis, initializeRedis } from "./lib/redis";
 import { initializeResend } from "./lib/resend";
 import { initializeCloudinary } from "./lib/cloudinary";
 import { seedDefaultContent } from "./seed/defaultContent";
@@ -61,6 +61,7 @@ function gracefulShutdown(signal: string): void {
   server.close(async () => {
     try {
       await disconnectDatabase();
+      disconnectRedis();
       logger.info("Graceful shutdown completed.");
       process.exit(0);
     } catch (error) {
