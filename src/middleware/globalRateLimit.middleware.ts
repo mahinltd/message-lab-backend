@@ -6,21 +6,6 @@ import { getClientIp } from "../utils/ip";
 import { SecurityService } from "../services/security.service";
 import { logger } from "../utils/logger";
 
-interface MemoryCounter {
-  count: number;
-  resetAt: number;
-}
-
-const memoryCounters = new Map<string, MemoryCounter>();
-const MAX_MEMORY_COUNTERS = 10_000;
-let usingMemoryFallback = false;
-
-function logMemoryFallback(): void {
-  if (usingMemoryFallback) return;
-  usingMemoryFallback = true;
-  logger.warn("Redis unavailable; using process-local global rate limiting");
-}
-
 function applyRateLimit(
   current: number,
   resetAt: number,
@@ -48,35 +33,6 @@ function applyRateLimit(
   next();
 }
 
-function applyInMemoryRateLimit(
-  ip: string,
-  now: number,
-  windowMs: number,
-  max: number,
-  res: Response,
-  next: NextFunction,
-  req: Request
-): void {
-  let counter = memoryCounters.get(ip);
-
-  if (!counter || counter.resetAt <= now) {
-    for (const [key, value] of memoryCounters) {
-      if (value.resetAt <= now) memoryCounters.delete(key);
-    }
-
-    if (!counter && memoryCounters.size >= MAX_MEMORY_COUNTERS) {
-      next(ApiError.serviceUnavailable("Global rate limiting is temporarily unavailable"));
-      return;
-    }
-
-    counter = { count: 0, resetAt: now + windowMs };
-  }
-
-  counter.count += 1;
-  memoryCounters.set(ip, counter);
-  applyRateLimit(counter.count, counter.resetAt, max, res, next, req);
-}
-
 export const globalRateLimiter = async (
   req: Request,
   res: Response,
@@ -100,16 +56,8 @@ export const globalRateLimiter = async (
   const max = env.RATE_LIMIT_MAX;
 
   if (!redis) {
-    logMemoryFallback();
-    applyInMemoryRateLimit(
-      ip,
-      now,
-      env.RATE_LIMIT_WINDOW_MS,
-      max,
-      res,
-      next,
-      req
-    );
+    logger.error("Global rate limiter Redis client is unavailable");
+    next(ApiError.serviceUnavailable("Global rate limiting is unavailable"));
     return;
   }
 
@@ -123,22 +71,13 @@ export const globalRateLimiter = async (
 
     const ttl = await redis.ttl(key);
     const resetAt = now + (ttl > 0 ? ttl * 1000 : windowSec * 1000);
-    usingMemoryFallback = false;
     applyRateLimit(current, resetAt, max, res, next, req);
   } catch (error) {
     if (error instanceof ApiError) {
       return next(error);
     }
 
-    logMemoryFallback();
-    applyInMemoryRateLimit(
-      ip,
-      now,
-      env.RATE_LIMIT_WINDOW_MS,
-      max,
-      res,
-      next,
-      req
-    );
+    logger.error("Global rate limiter Redis operation failed");
+    next(ApiError.serviceUnavailable("Global rate limiting is unavailable"));
   }
 };
