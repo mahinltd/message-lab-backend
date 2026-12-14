@@ -396,7 +396,10 @@ export const reportIncomingSmsBatch = asyncHandler(
     const { messages } = reportIncomingSmsBatchSchema.parse(req.body);
     const accepted: string[] = [];
     const rejected: Array<{ clientMessageId: string; reason: string }> = [];
-    const seenIds = new Set<string>();
+    const messagesById = new Map<
+      string,
+      { rawMessage: Record<string, unknown>; occurrences: number }
+    >();
 
     for (const rawMessage of messages) {
       const parsedId = incomingSmsClientMessageIdSchema.safeParse(rawMessage);
@@ -407,16 +410,41 @@ export const reportIncomingSmsBatch = asyncHandler(
       }
 
       const clientMessageId = parsedId.data.clientMessageId;
-      if (seenIds.has(clientMessageId)) {
+      const current = messagesById.get(clientMessageId);
+      if (current) {
+        current.occurrences += 1;
+      } else {
+        messagesById.set(clientMessageId, { rawMessage, occurrences: 1 });
+      }
+    }
+
+    const clientMessageIds = [...messagesById.keys()];
+    const existingMessages = await IncomingSms.find({
+      deviceId: deviceInfo.deviceId,
+      clientMessageId: { $in: clientMessageIds },
+    })
+      .select("clientMessageId")
+      .lean();
+    const existingIds = new Set(
+      existingMessages.map((message) => message.clientMessageId)
+    );
+
+    for (const [clientMessageId, batchItem] of messagesById) {
+      if (existingIds.has(clientMessageId)) {
+        accepted.push(clientMessageId);
+        continue;
+      }
+      if (batchItem.occurrences > 1) {
         rejected.push({
           clientMessageId,
           reason: "DUPLICATE_CLIENT_MESSAGE_ID",
         });
         continue;
       }
-      seenIds.add(clientMessageId);
 
-      const parsedMessage = incomingSmsBatchItemSchema.safeParse(rawMessage);
+      const parsedMessage = incomingSmsBatchItemSchema.safeParse(
+        batchItem.rawMessage
+      );
       if (!parsedMessage.success) {
         rejected.push({ clientMessageId, reason: "INVALID_MESSAGE" });
         continue;
