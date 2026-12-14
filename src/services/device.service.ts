@@ -1,7 +1,12 @@
 import crypto from "crypto";
 import mongoose from "mongoose";
 import QRCode from "qrcode";
-import { Device, IDevice, DeviceStatus } from "../models/Device";
+import {
+  Device,
+  IDevice,
+  IDeviceSim,
+  DeviceStatus,
+} from "../models/Device";
 import { DevicePairingCode } from "../models/DevicePairingCode";
 import { IncomingSms } from "../models/IncomingSms";
 import { ApiError } from "../utils/ApiError";
@@ -12,6 +17,13 @@ import { logger } from "../utils/logger";
 import { Request } from "express";
 import { PairDeviceInput, HeartbeatInput } from "../validators/device.validator";
 import { SubscriptionService } from "./subscription.service";
+import { SmsJob } from "../models/SmsJob";
+import { SmsCampaign } from "../models/SmsCampaign";
+import { SmsQueueService } from "./smsQueue.service";
+import { User } from "../models/User";
+import { getStartOfDayInTimeZone } from "../utils/timezone";
+import { applySimSettings, mergeReportedSims } from "../utils/simSettings";
+import { isIncomingSmsEncryptionConfigured } from "../utils/incomingSmsCrypto";
 const DEVICE_OFFLINE_TIMEOUT_MS = 5 * 60 * 1000;
 
 export function getEffectiveDeviceStatus(
@@ -105,7 +117,8 @@ export class DeviceService {
     ]);
     if (activeDeviceCount >= limits.maxDevices) {
       throw ApiError.forbidden(
-        `Device limit reached. Maximum ${limits.maxDevices} device(s) allowed on your current plan. Please disconnect an existing device first.`
+        `Device limit reached. Maximum ${limits.maxDevices} device(s) allowed on your current plan. Please disconnect an existing device first.`,
+        { code: "DEVICE_LIMIT_REACHED" }
       );
     }
 
@@ -262,15 +275,18 @@ export class DeviceService {
           eventType: "INVALID_DEVICE_PAIRING_CODE",
           severity: "medium",
           req,
-          description: `Invalid pairing code attempt: ${input.pairingCode}`,
+          description: "Invalid device pairing code attempt",
         });
 
-        throw ApiError.badRequest("Invalid pairing code");
+        throw ApiError.badRequest("Invalid pairing code", {
+          code: "PAIRING_CODE_INVALID",
+        });
       }
 
       if (existingCode.expiresAt <= now) {
         throw ApiError.badRequest(
-          "Pairing code has expired. Please generate a new one."
+          "Pairing code has expired. Please generate a new one.",
+          { code: "PAIRING_CODE_EXPIRED" }
         );
       }
 
@@ -299,10 +315,14 @@ export class DeviceService {
         input.idempotencyKey &&
         existingCode.idempotencyKey !== input.idempotencyKey
       ) {
-        throw ApiError.conflict("Pairing code has already been used");
+        throw ApiError.conflict("Pairing code has already been used", {
+          code: "PAIRING_CODE_INVALID",
+        });
       }
 
-      throw ApiError.badRequest("Invalid pairing code");
+      throw ApiError.badRequest("Invalid pairing code", {
+        code: "PAIRING_CODE_INVALID",
+      });
     }
 
     let device: IDevice | null = null;
@@ -404,7 +424,8 @@ export class DeviceService {
           const limits = await SubscriptionService.getUserLimits(pairingRecord.userId.toString());
           if (activeDeviceCount >= limits.maxDevices) {
             throw ApiError.forbidden(
-              `Device limit reached. Maximum ${limits.maxDevices} device(s) allowed on your current plan. Please disconnect an existing device first.`
+              `Device limit reached. Maximum ${limits.maxDevices} device(s) allowed on your current plan. Please disconnect an existing device first.`,
+              { code: "DEVICE_LIMIT_REACHED" }
             );
           }
 
@@ -507,6 +528,15 @@ export class DeviceService {
 
     const currentDevice = await Device.findById(deviceId);
     if (!currentDevice) throw ApiError.notFound("Device not found");
+    const simSettings =
+      input.sims === undefined
+        ? undefined
+        : mergeReportedSims(
+            currentDevice.sims || [],
+            currentDevice.defaultSubscriptionId,
+            input.sims
+          );
+
     const device = await Device.findByIdAndUpdate(
       deviceId,
       {
@@ -518,8 +548,12 @@ export class DeviceService {
         "lastHeartbeat.smsPermissionGranted": input.smsPermissionGranted,
         "lastHeartbeat.isSmsCapable": input.isSmsCapable,
         "lastHeartbeat.appVersion": input.appVersion,
+        ...(input.backgroundAllowed !== undefined
+          ? { "lastHeartbeat.backgroundAllowed": input.backgroundAllowed }
+          : {}),
         "lastHeartbeat.lastSeenAt": now,
-        status: currentDevice.gatewayState === "off" ? "paused" : "active",
+        status: "active",
+        ...(simSettings !== undefined ? simSettings : {}),
       },
       { new: true }
     );
@@ -596,6 +630,234 @@ export class DeviceService {
     });
   }
 
+  static async setGatewayEnabled(
+    deviceId: string,
+    enabled: boolean,
+    req: Request
+  ): Promise<{ enabled: boolean }> {
+    const device = await Device.findById(deviceId);
+    if (!device) throw ApiError.notFound("Device not found");
+    if (device.status === "suspended") {
+      throw ApiError.forbidden("Device suspended by administrator");
+    }
+    if (device.status === "disabled") {
+      throw ApiError.forbidden("Device is disconnected");
+    }
+
+    device.gatewayState = enabled ? "on" : "off";
+    if (enabled && device.status === "paused") {
+      const lastSeenAt = device.lastSeenAt?.getTime() ?? 0;
+      device.status =
+        lastSeenAt >= Date.now() - DEVICE_OFFLINE_TIMEOUT_MS
+          ? "active"
+          : "offline";
+    }
+    await device.save();
+
+    await SecurityService.recordAuditLog({
+      userId: device.userId,
+      action: enabled ? "DEVICE_GATEWAY_ENABLED" : "DEVICE_GATEWAY_DISABLED",
+      entityType: "Device",
+      entityId: device._id.toString(),
+      req,
+    });
+
+    return { enabled: device.gatewayState === "on" };
+  }
+
+  static async renameDevice(
+    deviceId: string,
+    deviceName: string,
+    req: Request
+  ): Promise<{ deviceId: string; deviceName: string }> {
+    const device = await Device.findById(deviceId);
+    if (!device) throw ApiError.notFound("Device not found");
+    if (device.status === "disabled") {
+      throw ApiError.forbidden("Device is disconnected");
+    }
+
+    device.deviceName = deviceName;
+    await device.save();
+
+    await SecurityService.recordAuditLog({
+      userId: device.userId,
+      action: "DEVICE_RENAMED",
+      entityType: "Device",
+      entityId: device._id.toString(),
+      req,
+      metadata: { deviceName },
+    });
+
+    return { deviceId: device._id.toString(), deviceName: device.deviceName };
+  }
+
+  static async getDeviceDashboard(deviceId: string) {
+    const device = await Device.findById(deviceId);
+    if (!device) throw ApiError.notFound("Device not found");
+
+    const user = await User.findById(device.userId).select("timeZone").lean();
+    const now = new Date();
+    let startOfDay: Date;
+    try {
+      startOfDay = getStartOfDayInTimeZone(
+        now,
+        user?.timeZone || "Asia/Dhaka"
+      );
+    } catch (error) {
+      if (!(error instanceof RangeError) || !user?.timeZone) throw error;
+      logger.warn("Invalid stored time zone; using Asia/Dhaka for dashboard counts", {
+        userId: device.userId.toString(),
+      });
+      startOfDay = getStartOfDayInTimeZone(now, "Asia/Dhaka");
+    }
+
+    const [sent, received, failed, queueLength] = await Promise.all([
+      SmsJob.countDocuments({
+        deviceId: device._id,
+        status: "sent",
+        sentAt: { $gte: startOfDay, $lt: now },
+      }),
+      IncomingSms.countDocuments({
+        userId: device.userId,
+        deviceId: device._id,
+        receivedAt: { $gte: startOfDay, $lt: now },
+      }),
+      SmsJob.countDocuments({
+        deviceId: device._id,
+        status: "failed",
+        failedAt: { $gte: startOfDay, $lt: now },
+      }),
+      SmsQueueService.getQueueLength(device._id.toString()),
+    ]);
+
+    return {
+      gateway: { enabled: device.gatewayState === "on" },
+      device: {
+        id: device._id.toString(),
+        name: device.deviceName,
+        status: getEffectiveDeviceStatus(device),
+        lastHeartbeatAt:
+          device.lastHeartbeat?.lastSeenAt ?? device.lastSeenAt ?? null,
+      },
+      today: {
+        sent,
+        received,
+        failed,
+        total: sent + received + failed,
+      },
+      queueLength,
+      sims: device.sims.map((sim) => ({
+        slot: sim.slot,
+        subscriptionId: sim.subscriptionId,
+        carrier: sim.carrier,
+        phoneNumber: sim.phoneNumber,
+        networkType: sim.networkType,
+        signalLevel: sim.signalLevel,
+      })),
+      serverTime: now.toISOString(),
+    };
+  }
+
+  static async getDeviceSimSettings(deviceId: string) {
+    const device = await Device.findById(deviceId);
+    if (!device) throw ApiError.notFound("Device not found");
+
+    return {
+      defaultSubscriptionId: device.defaultSubscriptionId ?? null,
+      sims: device.sims.map((sim) => ({
+        slot: sim.slot,
+        subscriptionId: sim.subscriptionId,
+        carrier: sim.carrier,
+        phoneNumber: sim.phoneNumber,
+        networkType: sim.networkType,
+        signalLevel: sim.signalLevel,
+        enabled: sim.enabled,
+      })),
+    };
+  }
+
+  static async updateDeviceSimSettings(
+    deviceId: string,
+    input: {
+      defaultSubscriptionId?: string | null;
+      sims?: Array<{ subscriptionId: string; enabled: boolean }>;
+    },
+    req: Request
+  ) {
+    const device = await Device.findById(deviceId);
+    if (!device) throw ApiError.notFound("Device not found");
+
+    const currentSims: IDeviceSim[] = device.sims.map((sim) => ({
+      slot: sim.slot,
+      subscriptionId: sim.subscriptionId,
+      carrier: sim.carrier,
+      phoneNumber: sim.phoneNumber,
+      networkType: sim.networkType,
+      signalLevel: sim.signalLevel,
+      enabled: sim.enabled,
+    }));
+    const { sims, defaultSubscriptionId } = applySimSettings(
+      currentSims,
+      device.defaultSubscriptionId,
+      input
+    );
+
+    device.sims = sims;
+    device.defaultSubscriptionId = defaultSubscriptionId;
+    await device.save();
+
+    await SecurityService.recordAuditLog({
+      userId: device.userId,
+      action: "DEVICE_SIM_SETTINGS_UPDATED",
+      entityType: "Device",
+      entityId: device._id.toString(),
+      req,
+      metadata: {
+        enabledSimCount: sims.filter((sim) => sim.enabled).length,
+        hasDefaultSubscription: defaultSubscriptionId !== null,
+      },
+    });
+
+    return {
+      defaultSubscriptionId,
+      sims: sims.map((sim) => ({ ...sim })),
+    };
+  }
+
+  static async setIncomingSmsForwardingConsent(
+    userId: string,
+    deviceId: string,
+    enabled: boolean,
+    req: Request
+  ): Promise<{ enabled: boolean }> {
+    if (enabled && !isIncomingSmsEncryptionConfigured()) {
+      throw ApiError.serviceUnavailable(
+        "Incoming SMS encryption must be configured before forwarding is enabled"
+      );
+    }
+
+    const device = await Device.findOne({ _id: deviceId, userId });
+    if (!device) {
+      throw ApiError.notFound("Device not found or does not belong to this account");
+    }
+
+    device.incomingSmsForwardingEnabled = enabled;
+    await device.save();
+
+    await SecurityService.recordAuditLog({
+      userId: device.userId,
+      action: enabled
+        ? "INCOMING_SMS_FORWARDING_ENABLED"
+        : "INCOMING_SMS_FORWARDING_DISABLED",
+      entityType: "Device",
+      entityId: device._id.toString(),
+      req,
+      metadata: { enabled },
+    });
+
+    return { enabled: device.incomingSmsForwardingEnabled };
+  }
+
   /**
    * Disconnect a device (user-initiated).
    */
@@ -604,30 +866,93 @@ export class DeviceService {
     deviceId: string,
     req: Request
   ): Promise<void> {
-    const device = await Device.findOne({
-      _id: deviceId,
-      userId,
-    });
+    const session = await mongoose.startSession();
+    let cancelledJobs = 0;
+    const disconnectedAt = new Date();
 
-    if (!device) {
+    try {
+      await session.withTransaction(async () => {
+        const device = await Device.findOne({ _id: deviceId, userId }).session(session);
+        if (!device) {
+          throw ApiError.notFound(
+            "Device not found or does not belong to this account"
+          );
+        }
+
+        device.status = "disabled";
+        device.gatewayState = "off";
+        device.disconnectedAt = disconnectedAt;
+        device.disabledReason = "Disconnected by user";
+        await device.save({ session });
+
+        const queuedJobs = await SmsJob.find({
+          deviceId: device._id,
+          status: "queued",
+        })
+          .select("campaignId")
+          .session(session)
+          .lean();
+        const campaignIds = [
+          ...new Set(queuedJobs.map((job) => job.campaignId.toString())),
+        ];
+
+        const result = await SmsJob.updateMany(
+          { deviceId: device._id, status: "queued" },
+          {
+            $set: {
+              status: "cancelled",
+              failureReason: "Device disconnected",
+            },
+          },
+          { session }
+        );
+        cancelledJobs = result.modifiedCount;
+
+        for (const campaignId of campaignIds) {
+          const remainingJobs = await SmsJob.countDocuments({
+            campaignId,
+            status: { $in: ["queued", "assigned", "processing", "sending"] },
+          }).session(session);
+
+          if (remainingJobs === 0) {
+            await SmsCampaign.updateOne(
+              {
+                _id: campaignId,
+                status: { $in: ["queued", "processing", "paused"] },
+              },
+              {
+                $set: {
+                  status: "cancelled",
+                  cancelledAt: disconnectedAt,
+                  completedAt: disconnectedAt,
+                  cancelReason: "Device disconnected",
+                },
+              },
+              { session }
+            );
+          }
+        }
+      });
+    } finally {
+      await session.endSession();
+    }
+
+    const disconnectedDevice = await Device.findOne({ _id: deviceId, userId });
+    if (!disconnectedDevice) {
       throw ApiError.notFound(
         "Device not found or does not belong to this account"
       );
     }
 
-    device.status = "disabled";
-    device.gatewayState = "off";
-    device.disconnectedAt = new Date();
-    device.disabledReason = "Disconnected by user";
-    await device.save();
+    await SmsQueueService.clearDeviceQueue(disconnectedDevice._id.toString());
 
     await SecurityService.recordAuditLog({
       userId: new mongoose.Types.ObjectId(userId),
       action: "DEVICE_DISCONNECTED",
       entityType: "Device",
-      entityId: device._id.toString(),
+      entityId: disconnectedDevice._id.toString(),
       req,
-      metadata: { deviceName: device.deviceName },
+      metadata: { deviceName: disconnectedDevice.deviceName, cancelledJobs },
     });
 
     const user = await mongoose.model("User").findById(userId);
@@ -636,7 +961,7 @@ export class DeviceService {
         user.email,
         user.name,
         "disconnected",
-        device.deviceName,
+        disconnectedDevice.deviceName,
         `${env.FRONTEND_URL}/dashboard/devices`,
         req.ip
       );
@@ -653,7 +978,7 @@ export class DeviceService {
     logger.info("Device disconnected", {
       userId,
       deviceId,
-      deviceName: device.deviceName,
+      deviceName: disconnectedDevice.deviceName,
     });
   }
 
@@ -686,10 +1011,15 @@ export class DeviceService {
    * Get all devices for a user.
    */
   static async getUserDevices(userId: string): Promise<IDevice[]> {
-    const devices = await Device.find({ userId }).sort({ createdAt: -1 }).lean();
+    const devices = await Device.find({ userId })
+      .select("-deviceTokenHash -pairingIdempotencyKey")
+      .sort({ createdAt: -1 })
+      .lean();
     return devices.map((device) => ({
       ...device,
       gatewayState: device.gatewayState ?? "on",
+      incomingSmsForwardingEnabled:
+        device.incomingSmsForwardingEnabled ?? false,
       status: getEffectiveDeviceStatus(device),
     })) as unknown as IDevice[];
   }
@@ -701,11 +1031,15 @@ export class DeviceService {
     userId: string,
     deviceId: string
   ): Promise<IDevice | null> {
-    const device = await Device.findOne({ _id: deviceId, userId }).lean();
+    const device = await Device.findOne({ _id: deviceId, userId })
+      .select("-deviceTokenHash -pairingIdempotencyKey")
+      .lean();
     return device
       ? ({
           ...device,
           gatewayState: device.gatewayState ?? "on",
+          incomingSmsForwardingEnabled:
+            device.incomingSmsForwardingEnabled ?? false,
           status: getEffectiveDeviceStatus(device),
         } as unknown as IDevice)
       : null;

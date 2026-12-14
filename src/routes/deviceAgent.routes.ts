@@ -3,6 +3,11 @@ import {
   pairDevice,
   enableGateway,
   disableGateway,
+  getDeviceDashboard,
+  updateDeviceGateway,
+  renameAgentDevice,
+  getDeviceSimSettings,
+  updateDeviceSimSettings,
 } from "../controllers/deviceAgent.controller";
 import { authenticateDevice } from "../middleware/deviceAuth.middleware";
 import {
@@ -14,9 +19,15 @@ import {
   fetchNextJob,
   reportJobStatus,
   reportIncomingSms,
+  reportIncomingSmsBatch,
   getQueueStatus,
 } from "../controllers/deviceAgentSms.controller";
+import {
+  getDeviceMessages,
+  retryDeviceMessage,
+} from "../controllers/deviceAgentMessages.controller";
 import { pairingLimiter } from "../middleware/authRateLimit.middleware";
+import { deviceAgentRateLimiter } from "../middleware/deviceAgentRateLimit.middleware";
 
 const router = Router();
 
@@ -24,9 +35,14 @@ const router = Router();
 router.post("/pair", pairingLimiter, pairDevice);
 
 // All routes below require a valid device token
-router.use(authenticateDevice);
+router.use(authenticateDevice, deviceAgentRateLimiter);
 
 // Device management
+router.get("/dashboard", getDeviceDashboard);
+router.patch("/gateway", updateDeviceGateway);
+router.patch("/device", renameAgentDevice);
+router.get("/sims", getDeviceSimSettings);
+router.patch("/sims", updateDeviceSimSettings);
 router.post("/gateway/enable", enableGateway);
 router.post("/gateway/disable", disableGateway);
 router.post("/heartbeat", sendHeartbeat);
@@ -37,6 +53,9 @@ router.post("/disconnect", selfDisconnect);
 router.get("/sms/next", fetchNextJob);
 router.post("/sms/report", reportJobStatus);
 router.post("/sms/incoming", reportIncomingSms);
+router.post("/sms/inbound", reportIncomingSmsBatch);
 router.get("/sms/queue-status", getQueueStatus);
+router.get("/messages", getDeviceMessages);
+router.post("/messages/:id/retry", retryDeviceMessage);
 
 export default router;

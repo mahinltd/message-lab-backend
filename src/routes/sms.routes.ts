@@ -11,6 +11,7 @@ import {
   getInboxUnreadCount,
   markInboxRead,
   markAllInboxRead,
+  deleteInboxMessage,
 } from "../controllers/sms.controller";
 import { cancelScheduledSms, createScheduledSms, listScheduledSms } from "../controllers/scheduledSms.controller";
 
@@ -34,5 +35,6 @@ router.get("/inbox", getInbox);
 router.get("/inbox/unread-count", getInboxUnreadCount);
 router.post("/inbox/read-all", markAllInboxRead);
 router.post("/inbox/:id/read", markInboxRead);
+router.delete("/inbox/:id", deleteInboxMessage);
 
 export default router;

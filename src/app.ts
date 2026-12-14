@@ -73,6 +73,7 @@ app.use(globalRateLimiter);
 if (env.NODE_ENV !== "test") {
   app.use(
     morgan(isProduction ? "combined" : "dev", {
+      skip: (req) => req.path === "/api/v1/device-agent/messages",
       stream: {
         write: (message: string) => {
           logger.http(message.trim());

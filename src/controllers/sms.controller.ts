@@ -5,6 +5,7 @@ import { sendBulkSmsSchema, sendSingleSmsSchema } from "../validators/sms.valida
 import { ApiError } from "../utils/ApiError";
 import { Device } from "../models/Device";
 import { IncomingSms } from "../models/IncomingSms";
+import { decryptIncomingSmsBody } from "../utils/incomingSmsCrypto";
 
 /**
  * Send bulk SMS (create campaign).
@@ -56,7 +57,12 @@ export const sendSingleSms = asyncHandler(async (req: Request, res: Response) =>
   const result = await SmsService.createBulkCampaign(
     req.user.userId,
     device._id.toString(),
-    { campaignName: "Single SMS", recipients: input.recipient, messageBody: input.messageBody },
+    {
+      campaignName: "Single SMS",
+      recipients: input.recipient,
+      messageBody: input.messageBody,
+      simSubscriptionId: input.simSubscriptionId,
+    },
     req,
     req.header("Idempotency-Key") || undefined,
   );
@@ -201,14 +207,28 @@ export const getInbox = asyncHandler(async (req: Request, res: Response) => {
       .sort({ receivedAt: -1 })
       .skip(skip)
       .limit(limit)
+      .select("+encryptedBody +encryptionIv +encryptionAuthTag")
       .lean(),
     IncomingSms.countDocuments({ userId: req.user.userId }),
   ]);
 
+  const inboxItems = items.map((item) => {
+    const {
+      encryptedBody: _encryptedBody,
+      encryptionIv: _encryptionIv,
+      encryptionAuthTag: _encryptionAuthTag,
+      ...visibleItem
+    } = item;
+    return {
+      ...visibleItem,
+      messageBody: decryptIncomingSmsBody(item),
+    };
+  });
+
   res.status(200).json({
     success: true,
     data: {
-      items,
+      items: inboxItems,
       pagination: { page, limit, total, pages: Math.ceil(total / limit) },
     },
   });
@@ -253,3 +273,15 @@ export const markAllInboxRead = asyncHandler(async (req: Request, res: Response)
   );
   res.status(200).json({ success: true });
 });
+
+export const deleteInboxMessage = asyncHandler(
+  async (req: Request, res: Response) => {
+    if (!req.user) throw ApiError.unauthorized("Authentication required");
+    const deleted = await IncomingSms.findOneAndDelete({
+      _id: String(req.params.id),
+      userId: req.user.userId,
+    });
+    if (!deleted) throw ApiError.notFound("Incoming SMS not found");
+    res.status(200).json({ success: true });
+  }
+);

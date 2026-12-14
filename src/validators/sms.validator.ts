@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { simSubscriptionIdSchema } from "./device.validator";
 
 export const sendBulkSmsSchema = z.object({
   campaignName: z.string().max(100).optional().or(z.literal("")),
@@ -10,6 +11,7 @@ export const sendBulkSmsSchema = z.object({
     .string()
     .min(1, "Message body is required")
     .max(2000, "Message must not exceed 2000 characters"),
+  simSubscriptionId: simSubscriptionIdSchema.nullable().optional(),
 });
 
 export const sendSingleSmsSchema = z.object({
@@ -21,12 +23,14 @@ export const sendSingleSmsSchema = z.object({
     .string()
     .min(1, "Message body is required")
     .max(2000, "Message must not exceed 2000 characters"),
+  simSubscriptionId: simSubscriptionIdSchema.nullable().optional(),
 });
 
 export const reportJobStatusSchema = z.object({
   jobId: z.string().min(1, "Job ID is required"),
   status: z.enum(["sent", "failed"]),
   failureReason: z.string().max(500).optional().or(z.literal("")),
+  simSubscriptionId: simSubscriptionIdSchema.nullable().optional(),
 });
 
 export const fetchJobsSchema = z.object({
@@ -45,3 +49,24 @@ export const reportIncomingSmsSchema = z.object({
 });
 
 export type ReportIncomingSmsInput = z.infer<typeof reportIncomingSmsSchema>;
+
+const incomingSmsBatchItemSchema = z.object({
+  clientMessageId: z.string().trim().min(1).max(128),
+  senderNumber: z.string().trim().min(5).max(20),
+  messageBody: z.string().min(1).max(2000),
+  receivedAt: z.string().datetime().optional(),
+  simSubscriptionId: simSubscriptionIdSchema.nullable().optional(),
+});
+
+export const reportIncomingSmsBatchSchema = z.object({
+  messages: z.array(incomingSmsBatchItemSchema).min(1).max(100),
+});
+
+export const deviceMessagesQuerySchema = z.object({
+  filter: z.enum(["all", "sent", "received", "failed"]).default("all"),
+  search: z.string().trim().max(100).optional(),
+  cursor: z.string().max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+});
+
+export type IncomingSmsBatchItem = z.infer<typeof incomingSmsBatchItemSchema>;

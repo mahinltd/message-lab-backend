@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import { OtpVerification } from "../models/OtpVerification";
 import { Device } from "../models/Device";
 import { ApiError } from "../utils/ApiError";
+import { resolveSimSubscriptionId } from "../utils/simSelection";
 import { SubscriptionService } from "./subscription.service";
 import { SmsService } from "./sms.service";
 import { SecurityService } from "./security.service";
@@ -65,12 +66,26 @@ export class OtpService {
   }
 
   private static async getDevice(userId: string) {
-    const device = await Device.findOne({ userId, status: "active", lastSeenAt: { $gte: new Date(Date.now() - 5 * 60 * 1000) } });
-    if (!device) throw ApiError.badRequest("No active gateway device is available");
-    return device;
+    const device = await Device.findOne({
+      userId,
+      status: "active",
+      gatewayState: "on",
+      lastSeenAt: { $gte: new Date(Date.now() - 5 * 60 * 1000) },
+    });
+    if (device) return device;
+
+    const pausedDevice = await Device.exists({
+      userId,
+      status: { $in: ["active", "paused"] },
+      gatewayState: "off",
+    });
+    if (pausedDevice) {
+      throw ApiError.badRequest("Gateway is paused; enable it before requesting an OTP");
+    }
+    throw ApiError.badRequest("No active gateway device is available");
   }
 
-  static async create(userId: string, credentialId: string, input: { recipient: string; reference?: string; metadata?: Record<string, unknown> }, req: Request, idempotencyKey?: string) {
+  static async create(userId: string, credentialId: string, input: { recipient: string; reference?: string; metadata?: Record<string, unknown>; simSubscriptionId?: string | null }, req: Request, idempotencyKey?: string) {
     await ensureOtpLimitStoreAvailable();
     if (idempotencyKey) {
       const existing = await OtpVerification.findOne({ userId, idempotencyKey }).lean();
@@ -87,14 +102,20 @@ export class OtpService {
     );
     if (phoneRequests >= MAX_PHONE_REQUESTS_PER_DAY) throw ApiError.tooManyRequests("Too many OTP requests for this phone number");
     const device = await this.getDevice(userId);
+    const simSubscriptionId = resolveSimSubscriptionId(
+      device.sims || [],
+      device.defaultSubscriptionId,
+      input.simSubscriptionId
+    );
     await checkOtpLimit(() =>
       this.reserveQuota(userId, limits.maxDailyOtpRequests)
     );
     const { code, salt, otpHash } = createCode();
     const requestId = `otp_${crypto.randomBytes(18).toString("base64url")}`;
-    const record = await OtpVerification.create({ requestId, userId, apiCredentialId: credentialId, recipient: input.recipient, otpHash, otpSalt: salt, reference: input.reference || null, metadata: input.metadata || {}, expiresAt: new Date(Date.now() + OTP_TTL_MS), deviceId: device._id, idempotencyKey: idempotencyKey || null });
+    const expiresAt = new Date(Date.now() + OTP_TTL_MS);
+    const record = await OtpVerification.create({ requestId, userId, apiCredentialId: credentialId, recipient: input.recipient, otpHash, otpSalt: salt, reference: input.reference || null, metadata: input.metadata || {}, expiresAt, deviceId: device._id, simSubscriptionId, idempotencyKey: idempotencyKey || null });
     try {
-      const campaign = await SmsService.createBulkCampaign(userId, device._id.toString(), { campaignName: "OTP Verification", recipients: input.recipient, messageBody: `Your MessageLab verification code is ${code}. It expires in 5 minutes.` }, req);
+      const campaign = await SmsService.createBulkCampaign(userId, device._id.toString(), { campaignName: "OTP Verification", recipients: input.recipient, messageBody: `Your MessageLab verification code is ${code}. It expires in 5 minutes.`, simSubscriptionId }, req, undefined, record.expiresAt);
       record.smsCampaignId = new mongoose.Types.ObjectId(campaign.campaignId);
       await record.save();
     } catch (error) {
@@ -124,19 +145,26 @@ export class OtpService {
     const limits = await SubscriptionService.getUserLimits(userId);
     if (!limits.apiAccess || !limits.otpEnabled || limits.maxDailyOtpRequests <= 0) throw ApiError.forbidden("OTP API access is not enabled for your plan");
     const device = await this.getDevice(userId);
+    const simSubscriptionId = resolveSimSubscriptionId(
+      device.sims || [],
+      device.defaultSubscriptionId,
+      record.simSubscriptionId
+    );
     await checkOtpLimit(() =>
       this.reserveQuota(userId, limits.maxDailyOtpRequests)
     );
     const { code, salt, otpHash } = createCode();
-    const campaign = await SmsService.createBulkCampaign(userId, device._id.toString(), { campaignName: "OTP Verification", recipients: record.recipient, messageBody: `Your MessageLab verification code is ${code}. It expires in 5 minutes.` }, req);
+    const expiresAt = new Date(Date.now() + OTP_TTL_MS);
+    const campaign = await SmsService.createBulkCampaign(userId, device._id.toString(), { campaignName: "OTP Verification", recipients: record.recipient, messageBody: `Your MessageLab verification code is ${code}. It expires in 5 minutes.`, simSubscriptionId }, req, undefined, expiresAt);
     record.otpHash = otpHash;
     record.otpSalt = salt;
-    record.expiresAt = new Date(Date.now() + OTP_TTL_MS);
+    record.expiresAt = expiresAt;
     record.status = "pending";
     record.attempts = 0;
     record.resendCount += 1;
     record.smsCampaignId = new mongoose.Types.ObjectId(campaign.campaignId);
     record.deviceId = device._id;
+    record.simSubscriptionId = simSubscriptionId;
     await record.save();
     await SecurityService.recordAuditLog({ userId, action: "OTP_RESENT", entityType: "OtpVerification", entityId: record._id.toString(), req, metadata: { requestId } });
     return { requestId, expiresAt: record.expiresAt, resendCount: record.resendCount, status: record.status };

@@ -4,7 +4,7 @@
   "description": "Messages Lab backend",
   "main": "dist/server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "tsx --test src/utils/messagePrivacy.test.ts src/utils/messageLogPrivacy.test.ts src/utils/incomingSmsCrypto.test.ts src/models/IncomingSms.test.ts src/utils/timezone.test.ts src/utils/otpExpiration.test.ts src/utils/simSelection.test.ts src/utils/simSettings.test.ts src/middleware/deviceAgentRateLimit.middleware.test.ts src/middleware/error.middleware.test.ts src/validators/device.validator.test.ts src/validators/sms.validator.test.ts",
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "postinstall": "npm run build",

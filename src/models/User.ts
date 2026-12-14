@@ -10,6 +10,7 @@ export interface IUser extends Document {
   isMobileVerified: boolean;
   isAccountDisabled: boolean;
   profilePicture?: string;
+  timeZone?: string | null;
   authProviders: {
     local: boolean;
     google: boolean;
@@ -38,6 +39,7 @@ const userSchema = new Schema<IUser>(
     isMobileVerified: { type: Boolean, default: false },
     isAccountDisabled: { type: Boolean, default: false },
     profilePicture: { type: String, default: null },
+    timeZone: { type: String, default: null },
     authProviders: {
       local: { type: Boolean, default: false },
       google: { type: Boolean, default: false },

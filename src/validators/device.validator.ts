@@ -1,5 +1,47 @@
 import { z } from "zod";
 
+export const simSubscriptionIdSchema = z
+  .union([
+    z.string().trim().min(1).max(128),
+    z.number().int().nonnegative().safe(),
+  ])
+  .transform(String);
+
+export const reportedSimSchema = z.object({
+  slot: z.number().int().min(0).max(16),
+  subscriptionId: simSubscriptionIdSchema,
+  carrier: z.string().max(100),
+  phoneNumber: z.string().max(20).nullable(),
+  networkType: z.string().max(50),
+  signalLevel: z.number().int().min(0).max(4),
+});
+
+export const reportedSimsSchema = z
+  .array(reportedSimSchema)
+  .max(16)
+  .superRefine((sims, context) => {
+    const subscriptions = new Set<string>();
+    const slots = new Set<number>();
+    sims.forEach((sim, index) => {
+      if (subscriptions.has(sim.subscriptionId)) {
+        context.addIssue({
+          code: "custom",
+          message: "Duplicate SIM subscriptionId",
+          path: [index, "subscriptionId"],
+        });
+      }
+      if (slots.has(sim.slot)) {
+        context.addIssue({
+          code: "custom",
+          message: "Duplicate SIM slot",
+          path: [index, "slot"],
+        });
+      }
+      subscriptions.add(sim.subscriptionId);
+      slots.add(sim.slot);
+    });
+  });
+
 export const generatePairingCodeSchema = z.object({
   deviceName: z
     .string()
@@ -37,6 +79,46 @@ export const heartbeatSchema = z.object({
   smsPermissionGranted: z.boolean().optional(),
   isSmsCapable: z.boolean().optional(),
   appVersion: z.string().max(50).optional(),
+  backgroundAllowed: z.boolean().optional(),
+  sims: reportedSimsSchema.optional(),
+});
+
+export const deviceGatewaySchema = z.object({
+  enabled: z.boolean(),
+});
+
+export const renameDeviceSchema = z.object({
+  deviceName: z.string().trim().min(2).max(100),
+});
+
+export const incomingSmsConsentSchema = z.object({
+  enabled: z.boolean(),
+});
+
+export const updateDeviceSimsSchema = z.object({
+  defaultSubscriptionId: simSubscriptionIdSchema.nullable().optional(),
+  sims: z
+    .array(
+      z.object({
+        subscriptionId: simSubscriptionIdSchema,
+        enabled: z.boolean(),
+      })
+    )
+    .max(16)
+    .superRefine((sims, context) => {
+      const subscriptionIds = new Set<string>();
+      sims.forEach((sim, index) => {
+        if (subscriptionIds.has(sim.subscriptionId)) {
+          context.addIssue({
+            code: "custom",
+            message: "Duplicate SIM subscriptionId",
+            path: [index, "subscriptionId"],
+          });
+        }
+        subscriptionIds.add(sim.subscriptionId);
+      });
+    })
+    .optional(),
 });
 
 export type GeneratePairingCodeInput = z.infer<typeof generatePairingCodeSchema>;

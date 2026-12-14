@@ -1,6 +1,4 @@
 # MessageLab — Complete Backend API Documentation
-```markdown
-# MessageLab — Complete Backend API Documentation
 
 > **Version:** 1.0.0
 > **Base URL:** `http://localhost:5000` (development) | `https://api.messagelab.tech` (production)
@@ -151,11 +149,12 @@ All errors follow this consistent format:
 | 404 | Not Found |
 | 409 | Conflict (duplicate) |
 | 429 | Too Many Requests (rate limited) |
+| 503 | Service Unavailable (required service unavailable) |
 | 500 | Internal Server Error |
 
 ### Rate Limit Headers
 
-Every response includes:
+General API responses use the global per-IP limit. Device-agent limits are described in section 8.
 ```
 X-RateLimit-Limit: 300
 X-RateLimit-Remaining: 295
@@ -534,8 +533,6 @@ Authorization: Bearer <access-token>
 }
 ```
 
----
-
 ### 6.8 Logout
 
 ```
@@ -669,8 +666,11 @@ GET /api/v1/devices/:deviceId
 ### 7.4 Disconnect Device
 
 ```
-DELETE /api/v1/devices/:deviceId
+POST /api/v1/devices/:deviceId/disconnect
 ```
+
+The device is disabled and queued jobs for it are cancelled in MongoDB. The Redis queue is cleared after the database update. Jobs already processing or sending are not changed.
+`DELETE /api/v1/devices/:deviceId` is a separate operation for deleting a disabled device.
 
 **Success Response (200):**
 ```json
@@ -680,12 +680,30 @@ DELETE /api/v1/devices/:deviceId
 }
 ```
 
+### 7.5 Incoming SMS Forwarding Consent
+
+```
+PATCH /api/v1/devices/:deviceId/incoming-sms-consent
+Authorization: Bearer <access-token>
+Content-Type: application/json
+```
+
+```json
+{ "enabled": true }
+```
+
+The device must belong to the authenticated user. Consent is off by default. Enabling it is rejected with `503` unless `INCOMING_SMS_ENCRYPTION_KEY` is configured. Disabling consent does not delete previously received messages.
+
 ---
 
 ## 8. Device Agent Endpoints (Android App)
 
 > **Base:** `/api/v1/device-agent`
 > These endpoints are called by the MessageLab Android application.
+>
+> Authenticated device-agent requests have a limit of 1,000 requests per device per 15 minutes. They do not consume the global 300-requests-per-IP allowance. Missing or malformed device credentials remain subject to the global IP limit; invalid device-token attempts are additionally limited per IP. Pairing allows 20 requests per IP per 15 minutes. If Redis is unavailable, authenticated device requests fail with `503` rather than bypassing authentication or rate checks.
+
+Campaign list and detail responses hide message text when the stored campaign name is `OTP Verification`; this does not rewrite stored campaign or job data. The actual SMS text is returned only in the target device's job payload.
 
 ### 8.1 Pair Device (No Auth — Uses Pairing Code)
 
@@ -729,6 +747,8 @@ Content-Type: application/json
 
 > **Device identity:** `clientDeviceId` must remain stable for the lifetime of an Android app installation and be stored securely. Pairing with the same `clientDeviceId` updates/reconnects the existing device record and returns its existing `deviceId`; it does not create another device record. `idempotencyKey` only protects request retries and is not a device identity.
 
+Pairing failures include stable `details.code` values: `PAIRING_CODE_INVALID` for incorrect or already-used codes, `PAIRING_CODE_EXPIRED` for expired codes, and `DEVICE_LIMIT_REACHED` when the account's device limit is reached.
+
 ---
 
 ### 8.2 Send Heartbeat
@@ -752,7 +772,18 @@ Content-Type: application/json
   "hasSim": true,
   "smsPermissionGranted": true,
   "isSmsCapable": true,
-  "appVersion": "1.0.0"
+  "appVersion": "1.0.0",
+  "backgroundAllowed": true,
+  "sims": [
+    {
+      "slot": 0,
+      "subscriptionId": "123",
+      "carrier": "Example Mobile",
+      "phoneNumber": null,
+      "networkType": "LTE",
+      "signalLevel": 4
+    }
+  ]
 }
 ```
 
@@ -769,7 +800,8 @@ Content-Type: application/json
 ```
 
 > **Recommended interval:** Every 30-60 seconds.
-> If no heartbeat for 5 minutes, device is marked `offline` by the scheduled job.
+> A device is reported `offline` when its last heartbeat is more than 5 minutes old.
+> `sims` and `backgroundAllowed` are optional; omitting either preserves the previously reported value. Sending `"sims": []` clears the reported SIM inventory. SIM subscription IDs may be sent as Android integer IDs and are stored/returned as strings.
 
 ---
 
@@ -820,7 +852,9 @@ Authorization: DeviceToken <device-token>
       "recipient": "+8801711111111",
       "messageBody": "Hello from MessageLab!",
       "smsParts": 1,
-      "campaignId": "campaign-id"
+      "campaignId": "campaign-id",
+      "simSubscriptionId": "123",
+      "otpExpiresAt": null
     }
   }
 }
@@ -860,7 +894,8 @@ Content-Type: application/json
 ```json
 {
   "jobId": "job-id",
-  "status": "sent"
+  "status": "sent",
+  "simSubscriptionId": "123"
 }
 ```
 
@@ -927,6 +962,190 @@ Authorization: DeviceToken <device-token>
 }
 ```
 
+### 8.8 Device Dashboard
+
+```
+GET /api/v1/device-agent/dashboard
+Authorization: DeviceToken <device-token>
+```
+
+Returns only the authenticated device's data:
+
+```json
+{
+  "success": true,
+  "data": {
+    "gateway": { "enabled": true },
+    "device": {
+      "id": "device-id",
+      "name": "My Phone",
+      "status": "active",
+      "lastHeartbeatAt": "2026-09-07T19:00:00.000Z"
+    },
+    "today": { "sent": 5, "received": 2, "failed": 1, "total": 8 },
+    "queueLength": 3,
+    "sims": [
+      {
+        "slot": 0,
+        "subscriptionId": "123",
+        "carrier": "Example Mobile",
+        "phoneNumber": null,
+        "networkType": "LTE",
+        "signalLevel": 4
+      }
+    ],
+    "serverTime": "2026-09-07T19:00:00.000Z"
+  }
+}
+```
+
+`sent` and `failed` count individual recipient jobs whose `sentAt` or `failedAt` falls within today; `received` counts incoming message records received today. `total` is their sum. Campaigns are not counted as single sends. Today uses the user's stored `timeZone` when valid, otherwise `Asia/Dhaka`. Dashboard SIMs omit the `enabled` setting; use the SIM settings endpoints below to read or change it.
+
+### 8.9 Set Gateway State
+
+```
+PATCH /api/v1/device-agent/gateway
+Authorization: DeviceToken <device-token>
+Content-Type: application/json
+```
+
+```json
+{ "enabled": false }
+```
+
+**Success Response (200):**
+```json
+{ "success": true, "data": { "enabled": false } }
+```
+
+The gateway setting is stored separately from connectivity status. Heartbeats continue while disabled and do not turn the gateway back on. `/sms/next` returns no job while the gateway is disabled. OTP create/resend requests fail clearly while the gateway is disabled, and queued OTP jobs are not returned after their expiration. The older `/gateway/enable` and `/gateway/disable` routes remain available.
+
+### 8.10 Rename Device
+
+```
+PATCH /api/v1/device-agent/device
+Authorization: DeviceToken <device-token>
+Content-Type: application/json
+```
+
+```json
+{ "deviceName": "My Phone" }
+```
+
+**Success Response (200):**
+```json
+{
+  "success": true,
+  "data": { "deviceId": "device-id", "deviceName": "My Phone" }
+}
+```
+
+### 8.11 Get SIM Settings
+
+```
+GET /api/v1/device-agent/sims
+Authorization: DeviceToken <device-token>
+```
+
+```json
+{
+  "success": true,
+  "data": {
+    "defaultSubscriptionId": "123",
+    "sims": [
+      {
+        "slot": 0,
+        "subscriptionId": "123",
+        "carrier": "Example Mobile",
+        "phoneNumber": null,
+        "networkType": "LTE",
+        "signalLevel": 4,
+        "enabled": true
+      }
+    ]
+  }
+}
+```
+
+### 8.12 Update SIM Settings
+
+```
+PATCH /api/v1/device-agent/sims
+Authorization: DeviceToken <device-token>
+Content-Type: application/json
+```
+
+```json
+{
+  "defaultSubscriptionId": "123",
+  "sims": [{ "subscriptionId": "123", "enabled": true }]
+}
+```
+
+Both fields are optional. `sims` changes only the listed SIMs; every subscription ID must already be reported by this device. A non-null default must refer to an enabled SIM. If an update disables the current default without specifying a replacement, the first remaining enabled SIM becomes the default, or the default becomes `null` if none remain.
+
+The Android job payload includes `simSubscriptionId`; a value of `null` means use Android's default SIM. OTP jobs also include `otpExpiresAt`; the app must check it immediately before sending and report an expired job as failed instead of sending it. Job reports may include the `simSubscriptionId` actually used. Bulk SMS, single SMS, and OTP creation accept optional `simSubscriptionId`. If SIM inventory is known, the server rejects sends when no SIM is enabled, when the requested SIM is disabled/unavailable, or when no default is configured and no SIM was selected. Devices that do not report SIMs retain the prior behavior.
+
+### 8.13 Incoming SMS Consent and Batch Upload
+
+The user must first enable forwarding with `PATCH /api/v1/devices/:deviceId/incoming-sms-consent`. The state is `incomingSmsForwardingEnabled` on device records and does not change when the device heartbeats.
+
+```
+POST /api/v1/device-agent/sms/inbound
+Authorization: DeviceToken <device-token>
+Content-Type: application/json
+```
+
+```json
+{
+  "messages": [
+    {
+      "clientMessageId": "local-message-uuid",
+      "senderNumber": "+8801712345678",
+      "messageBody": "Message text",
+      "receivedAt": "2026-09-07T19:00:00.000Z",
+      "simSubscriptionId": "123"
+    }
+  ]
+}
+```
+
+`messages` must contain 1–100 items. `clientMessageId` is required and unique per device; resubmitting an ID returns the existing message ID without creating a second record. The endpoint returns `403` if consent is off and `503` if encryption is unavailable. New message bodies are stored with AES-256-GCM using the server-managed `INCOMING_SMS_ENCRYPTION_KEY`; the key must be 64 hexadecimal characters. New records expire 30 days after upload. Message text is not logged or included in device/admin responses.
+
+The legacy single-message route `POST /api/v1/device-agent/sms/incoming` remains available to old apps, but also requires consent and stores new messages encrypted with the same 30-day retention. It does not provide batch idempotency.
+
+### 8.14 Device Message Log and Retry
+
+```
+GET /api/v1/device-agent/messages?filter=all&search=term&limit=30&cursor=<cursor>
+Authorization: DeviceToken <device-token>
+```
+
+`filter` is `all`, `sent`, `received`, or `failed`; `limit` is 1–100. `all` includes queued, assigned, processing, sending, sent, failed, cancelled, and unknown job statuses, plus received messages. Search matches phone numbers or message text. Encrypted inbound text is decrypted only on the server for the owner-scoped search and response.
+
+Each item contains `id`, `direction`, `number`, `maskedText`, `status`, `failureReason`, `simSubscriptionId`, `timestamp`, `canRetry`, and `type` (`campaign`, `otp`, or `received`). Outgoing timestamps are job creation times; inbound timestamps are device-reported receive times. Digit sequences are redacted in previews; OTP message bodies and failure reasons are not returned. `nextCursor` is null when there are no more results.
+
+```
+POST /api/v1/device-agent/messages/:id/retry
+Authorization: DeviceToken <device-token>
+Idempotency-Key: <optional-client-key>
+```
+
+Only a failed, non-OTP job owned by the authenticated device and its user can be retried. Cancelled campaigns/jobs and all other statuses are rejected. The status transition is atomic; duplicate taps do not queue multiple sends. Plan daily quotas apply, and campaign processed/failed counters are adjusted. If Redis enqueue fails, the MongoDB job remains queued for recovery.
+
+### 8.15 Owner Inbox and Deletion
+
+`GET /api/v1/sms/inbox` remains owner-scoped and returns decrypted message text to that owner. It does not return encryption fields. Existing legacy plaintext records remain readable and are not rewritten. Delete a received message with:
+
+```
+DELETE /api/v1/sms/inbox/:id
+Authorization: Bearer <access-token>
+```
+
+The operation deletes only a message belonging to the authenticated user. No admin API exposes inbound message text.
+
+On database connection, the backend creates the additive indexes needed for per-device message ID uniqueness, 30-day TTL retention, and message-log cursor queries. To roll back the feature code, first disable inbound forwarding and stop app uploads; deploy the previous backend, then drop `device_client_message_unique`, `incoming_sms_retention_ttl`, `incoming_sms_device_cursor`, and `sms_job_device_cursor` only if no remaining deployment needs them. Keep the new document fields and stored ciphertext; dropping an index does not restore records already removed by the TTL policy.
+
 ---
 
 ## 9. SMS Endpoints
@@ -945,7 +1164,8 @@ POST /api/v1/sms/bulk
 {
   "campaignName": "Eid Greetings",
   "recipients": "01711111111, 01822222222, +8801933333333",
-  "messageBody": "Happy Eid from MessageLab!"
+  "messageBody": "Happy Eid from MessageLab!",
+  "simSubscriptionId": "123"
 }
 ```
 
@@ -1489,6 +1709,7 @@ Or for rejection:
   isMobileVerified: boolean,
   isAccountDisabled: boolean,
   profilePicture: string | null,
+  timeZone: string | null,
   authProviders: {
     local: boolean,
     google: boolean,
@@ -1508,11 +1729,22 @@ Or for rejection:
   androidVersion: string | null,
   appVersion: string | null,
   deviceTokenHash: string (SHA-256 hash),
-  status: "active" | "offline" | "disabled" | "suspended",
+  status: "active" | "offline" | "paused" | "disabled" | "suspended",
+  gatewayState: "on" | "off",
+  defaultSubscriptionId: string | null,
+  sims: Array<{
+    slot: number,
+    subscriptionId: string,
+    carrier: string,
+    phoneNumber: string | null,
+    networkType: string,
+    signalLevel: number,
+    enabled: boolean
+  }>,
   lastHeartbeat: {
     batteryLevel, isCharging, networkType,
     hasSim, smsPermissionGranted, isSmsCapable,
-    appVersion, lastSeenAt
+    appVersion, backgroundAllowed, lastSeenAt
   },
   lastSeenAt: Date | null,
   connectedAt: Date,
@@ -1550,6 +1782,9 @@ Or for rejection:
   recipient: string (normalized: +8801XXXXXXXXX),
   originalRecipient: string,
   messageBody: string,
+  otpExpiresAt: Date | null,
+  simSubscriptionId: string | null,
+  actualSimSubscriptionId: string | null,
   status: "queued" | "assigned" | "processing" | "sending" | "sent" | "failed" | "cancelled",
   failureReason: string | null,
   attempts: number,
@@ -1632,6 +1867,8 @@ Or for rejection:
 | Scope | Window | Max Requests |
 |-------|--------|-------------|
 | Global (per IP) | 15 min | 300 |
+| Authenticated device agent (per device) | 15 min | 1,000 |
+| Invalid device authentication (per IP) | 15 min | 300 |
 | Auth routes (per IP) | 15 min | 10 |
 | SMS sending | Per plan limits | Plan-based |
 | Payment submission | Per user | 3 pending max |
@@ -1843,11 +2080,12 @@ The create response contains the raw API key once. The backend stores only its S
 {
   "recipient": "+8801711111111",
   "reference": "signup-123",
-  "metadata": { "tenant": "example" }
+  "metadata": { "tenant": "example" },
+  "simSubscriptionId": "123"
 }
 ```
 
-The response contains a non-secret `requestId` and expiry timestamp. The OTP is generated and hashed server-side, then sent through the account's active Android gateway device and SIM. OTP access, daily OTP request quotas, and SMS quotas are controlled by the active MongoDB plan configuration.
+The response contains a non-secret `requestId` and expiry timestamp. The OTP is generated and hashed server-side, then sent through the account's active Android gateway device and selected/default SIM. OTP access, daily OTP request quotas, and SMS quotas are controlled by the active MongoDB plan configuration.
 
 ### Verify an OTP
 
@@ -1889,6 +2127,9 @@ JWT_REFRESH_SECRET=<long-random-string>
 # Upstash Redis
 UPSTASH_REDIS_REST_URL=<url>
 UPSTASH_REDIS_REST_TOKEN=<token>
+
+# Incoming SMS encryption (64 hexadecimal characters)
+INCOMING_SMS_ENCRYPTION_KEY=<64-hex-character-key>
 
 # Resend Email
 RESEND_API_KEY=<key>
@@ -1950,6 +2191,7 @@ RATE_LIMIT_MAX=300
 | Method | Endpoint | Auth |
 |--------|----------|------|
 | POST | `/api/v1/devices/pairing-code` | Bearer |
+| POST | `/api/v1/devices/:deviceId/disconnect` | Bearer |
 | GET | `/api/v1/devices` | Bearer |
 | GET | `/api/v1/devices/:deviceId` | Bearer |
 | DELETE | `/api/v1/devices/:deviceId` | Bearer |
@@ -1958,6 +2200,11 @@ RATE_LIMIT_MAX=300
 | Method | Endpoint | Auth |
 |--------|----------|------|
 | POST | `/api/v1/device-agent/pair` | None (code) |
+| GET | `/api/v1/device-agent/dashboard` | DeviceToken |
+| PATCH | `/api/v1/device-agent/gateway` | DeviceToken |
+| PATCH | `/api/v1/device-agent/device` | DeviceToken |
+| GET | `/api/v1/device-agent/sims` | DeviceToken |
+| PATCH | `/api/v1/device-agent/sims` | DeviceToken |
 | POST | `/api/v1/device-agent/heartbeat` | DeviceToken |
 | GET | `/api/v1/device-agent/status` | DeviceToken |
 | POST | `/api/v1/device-agent/disconnect` | DeviceToken |

@@ -18,6 +18,7 @@ export interface IOtpVerification extends Document {
   verifiedAt?: Date | null;
   smsCampaignId?: mongoose.Types.ObjectId | null;
   deviceId?: mongoose.Types.ObjectId | null;
+  simSubscriptionId?: string | null;
   failureReason?: string | null;
   idempotencyKey?: string | null;
   createdAt: Date;
@@ -41,6 +42,7 @@ const otpVerificationSchema = new Schema<IOtpVerification>(
     verifiedAt: { type: Date, default: null },
     smsCampaignId: { type: Schema.Types.ObjectId, ref: "SmsCampaign", default: null },
     deviceId: { type: Schema.Types.ObjectId, ref: "Device", default: null },
+    simSubscriptionId: { type: String, default: null },
     failureReason: { type: String, default: null },
     idempotencyKey: { type: String, default: null },
   },

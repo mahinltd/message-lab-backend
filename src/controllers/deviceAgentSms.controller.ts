@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { asyncHandler } from "../utils/asyncHandler";
-import { SmsJob } from "../models/SmsJob";
+import { ISmsJob, SmsJob } from "../models/SmsJob";
 import { SmsCampaign } from "../models/SmsCampaign";
 import { SmsQueueService } from "../services/smsQueue.service";
 import {
@@ -10,6 +10,75 @@ import {
 import { ApiError } from "../utils/ApiError";
 import { logger } from "../utils/logger";
 import { IncomingSms } from "../models/IncomingSms";
+import { OtpVerification } from "../models/OtpVerification";
+import { isOtpJobExpired } from "../utils/otpExpiration";
+import {
+  encryptIncomingSmsBody,
+  isIncomingSmsEncryptionConfigured,
+} from "../utils/incomingSmsCrypto";
+import {
+  reportIncomingSmsBatchSchema,
+} from "../validators/sms.validator";
+
+async function failExpiredOtpJob(
+  job: ISmsJob,
+  now: Date
+): Promise<void> {
+  if (!job) return;
+
+  const failedJob = await SmsJob.findOneAndUpdate(
+    {
+      _id: job._id,
+      status: "processing",
+      otpExpiresAt: { $lte: now },
+    },
+    {
+      $set: {
+        status: "failed",
+        failedAt: now,
+        failureReason: "OTP expired before delivery",
+      },
+    },
+    { new: true }
+  );
+  if (!failedJob) return;
+
+  await OtpVerification.updateOne(
+    {
+      smsCampaignId: job.campaignId,
+      status: "pending",
+      expiresAt: { $lte: now },
+    },
+    {
+      $set: {
+        status: "expired",
+        failureReason: "OTP expired before delivery",
+      },
+    }
+  );
+
+  const campaign = await SmsCampaign.findByIdAndUpdate(
+    job.campaignId,
+    { $inc: { failedCount: 1, processedCount: 1 } },
+    { new: true }
+  );
+  if (!campaign) return;
+
+  const remainingJobs = await SmsJob.countDocuments({
+    campaignId: campaign._id,
+    status: { $in: ["queued", "assigned", "processing", "sending"] },
+  });
+  if (remainingJobs > 0) return;
+
+  campaign.status =
+    campaign.successCount === 0
+      ? "failed"
+      : campaign.failedCount === 0
+        ? "completed"
+        : "partially_failed";
+  campaign.completedAt = now;
+  await campaign.save();
+}
 
 /**
  * Fetch next SMS job for the device.
@@ -95,6 +164,17 @@ export const fetchNextJob = asyncHandler(
         return;
       }
 
+      const now = new Date();
+      if (isOtpJobExpired(job.otpExpiresAt, now)) {
+        await failExpiredOtpJob(job, now);
+        await SmsQueueService.releaseDeviceLock(deviceId);
+        res.status(200).json({
+          success: true,
+          data: { job: null, message: "OTP expired before delivery" },
+        });
+        return;
+      }
+
       // Update campaign status to processing if not already
       await SmsCampaign.findByIdAndUpdate(job.campaignId, {
         $set: { status: "processing" },
@@ -110,6 +190,8 @@ export const fetchNextJob = asyncHandler(
             messageBody: job.messageBody,
             smsParts: job.smsParts,
             campaignId: job.campaignId.toString(),
+            simSubscriptionId: job.simSubscriptionId ?? null,
+            otpExpiresAt: job.otpExpiresAt?.toISOString() ?? null,
           },
         },
       });
@@ -135,7 +217,12 @@ export const reportJobStatus = asyncHandler(
     }
 
     const validatedData = reportJobStatusSchema.parse(req.body);
-    const { jobId, status, failureReason } = validatedData;
+    const {
+      jobId,
+      status,
+      failureReason,
+      simSubscriptionId: actualSimSubscriptionId,
+    } = validatedData;
 
     const job = await SmsJob.findById(jobId);
 
@@ -161,6 +248,9 @@ export const reportJobStatus = asyncHandler(
       job.status = "sent";
       job.sentAt = new Date();
       job.failureReason = undefined;
+      if (actualSimSubscriptionId !== undefined) {
+        job.actualSimSubscriptionId = actualSimSubscriptionId;
+      }
 
       // Update campaign counters
       await SmsCampaign.findByIdAndUpdate(job.campaignId, {
@@ -170,6 +260,9 @@ export const reportJobStatus = asyncHandler(
       job.status = "failed";
       job.failedAt = new Date();
       job.failureReason = failureReason || "Unknown error";
+      if (actualSimSubscriptionId !== undefined) {
+        job.actualSimSubscriptionId = actualSimSubscriptionId;
+      }
 
       // Update campaign counters
       await SmsCampaign.findByIdAndUpdate(job.campaignId, {
@@ -260,18 +353,94 @@ export const reportIncomingSms = asyncHandler(
 
     const data = reportIncomingSmsSchema.parse(req.body);
 
+    if (!deviceInfo.incomingSmsForwardingEnabled) {
+      throw ApiError.forbidden("Incoming SMS forwarding consent is required");
+    }
+
+    const encryptedBody = encryptIncomingSmsBody(data.messageBody);
+    const receivedAt = data.receivedAt ? new Date(data.receivedAt) : new Date();
     const record = await IncomingSms.create({
       userId: deviceInfo.userId,
       deviceId: deviceInfo.deviceId,
       senderNumber: data.senderNumber,
-      messageBody: data.messageBody,
-      receivedAt: data.receivedAt ? new Date(data.receivedAt) : new Date(),
+      ...encryptedBody,
+      receivedAt,
+      retentionExpiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
     });
 
     res.status(201).json({
       success: true,
       message: "Incoming SMS recorded",
       data: { id: record._id.toString() },
+    });
+  }
+);
+
+export const reportIncomingSmsBatch = asyncHandler(
+  async (req: Request, res: Response) => {
+    const deviceInfo = req.device;
+    if (!deviceInfo) {
+      throw ApiError.unauthorized("Device authentication required");
+    }
+    if (!deviceInfo.incomingSmsForwardingEnabled) {
+      throw ApiError.forbidden("Incoming SMS forwarding consent is required");
+    }
+    if (!isIncomingSmsEncryptionConfigured()) {
+      throw ApiError.serviceUnavailable(
+        "Incoming SMS encryption is not configured"
+      );
+    }
+
+    const { messages } = reportIncomingSmsBatchSchema.parse(req.body);
+    const results: Array<{ clientMessageId: string; id: string }> = [];
+    for (const message of messages) {
+      const receivedAt = message.receivedAt
+        ? new Date(message.receivedAt)
+        : new Date();
+      const encryptedBody = encryptIncomingSmsBody(message.messageBody);
+      try {
+        const record = await IncomingSms.findOneAndUpdate(
+          {
+            deviceId: deviceInfo.deviceId,
+            clientMessageId: message.clientMessageId,
+          },
+          {
+            $setOnInsert: {
+              userId: deviceInfo.userId,
+              deviceId: deviceInfo.deviceId,
+              clientMessageId: message.clientMessageId,
+              senderNumber: message.senderNumber,
+              ...encryptedBody,
+              simSubscriptionId: message.simSubscriptionId ?? null,
+              receivedAt,
+              retentionExpiresAt: new Date(
+                Date.now() + 30 * 24 * 60 * 60 * 1000
+              ),
+            },
+          },
+          { upsert: true, new: true }
+        ).select("_id");
+        results.push({
+          clientMessageId: message.clientMessageId,
+          id: record._id.toString(),
+        });
+      } catch (error) {
+        if ((error as { code?: number }).code !== 11000) throw error;
+        const existing = await IncomingSms.findOne({
+          deviceId: deviceInfo.deviceId,
+          clientMessageId: message.clientMessageId,
+        }).select("_id");
+        if (!existing) throw error;
+        results.push({
+          clientMessageId: message.clientMessageId,
+          id: existing._id.toString(),
+        });
+      }
+    }
+
+    res.status(200).json({
+      success: true,
+      data: { messages: results },
     });
   }
 );

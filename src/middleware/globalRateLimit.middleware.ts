@@ -82,6 +82,17 @@ export const globalRateLimiter = async (
   res: Response,
   next: NextFunction
 ) => {
+  const authorization = req.headers.authorization;
+  if (
+    req.path.startsWith("/api/v1/device-agent/") &&
+    req.path !== "/api/v1/device-agent/pair" &&
+    authorization?.startsWith("DeviceToken ") &&
+    Boolean(authorization.slice("DeviceToken ".length).trim())
+  ) {
+    next();
+    return;
+  }
+
   const ip = getClientIp(req);
   const redis = getRedisSafe();
   const now = Date.now();
