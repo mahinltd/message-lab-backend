@@ -118,7 +118,14 @@ export class SmsService {
 
       await SmsJob.insertMany(jobs);
       const createdJobs = await SmsJob.find({ campaignId: campaign._id }).select("_id");
-      await SmsQueueService.enqueueJobs(deviceId, createdJobs.map((j) => j._id.toString()));
+      try {
+        await SmsQueueService.enqueueJobs(deviceId, createdJobs.map((j) => j._id.toString()));
+      } catch {
+        logger.warn("SMS jobs remain queued in MongoDB and will be recovered", {
+          campaignId: campaign._id.toString(),
+          jobCount: createdJobs.length,
+        });
+      }
     } catch (error) {
       if (campaign) {
         await SmsJob.updateMany({ campaignId: campaign._id }, { $set: { status: "failed", failureReason: "SMS queue unavailable" } });

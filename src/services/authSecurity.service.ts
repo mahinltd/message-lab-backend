@@ -1,6 +1,9 @@
 import crypto from "crypto";
 import { PlatformSettings } from "../models/PlatformSettings";
 import { SecurityService } from "./security.service";
+import { getRedisSafe } from "../lib/redis";
+import { ApiError } from "../utils/ApiError";
+import { logger } from "../utils/logger";
 
 const DEFAULTS = {
   authWindowMs: 15 * 60 * 1000,
@@ -91,6 +94,14 @@ function failureKeys(scope: string, ip: string, email: string) {
   };
 }
 
+function getRequiredRedis() {
+  const redis = getRedisSafe();
+  if (!redis) {
+    throw ApiError.serviceUnavailable("Authentication security checks are unavailable");
+  }
+  return redis;
+}
+
 async function getFailureState(
   scope: string,
   ip: string,
@@ -98,17 +109,19 @@ async function getFailureState(
   captchaThreshold: number,
   lockThreshold?: number
 ): Promise<LoginFailureState> {
-  const { getRedisSafe } = await import("../lib/redis");
-  const redis = getRedisSafe();
-  if (!redis) {
-    return { ipFails: 0, acctFails: 0, captchaRequired: false, locked: false };
-  }
-
+  const redis = getRequiredRedis();
   const keys = failureKeys(scope, ip, email);
-  const [ipValue, accountValue] = await Promise.all([
-    redis.get(keys.ip),
-    redis.get(keys.account),
-  ]);
+  let ipValue: unknown;
+  let accountValue: unknown;
+  try {
+    [ipValue, accountValue] = await Promise.all([
+      redis.get(keys.ip),
+      redis.get(keys.account),
+    ]);
+  } catch {
+    logger.error("Authentication security counters could not be read");
+    throw ApiError.serviceUnavailable("Authentication security checks are unavailable");
+  }
   const ipFails = Number(ipValue) || 0;
   const acctFails = Number(accountValue) || 0;
 
@@ -128,22 +141,24 @@ async function recordFailure(
   captchaThreshold: number,
   lockThreshold?: number
 ): Promise<LoginFailureState> {
-  const { getRedisSafe } = await import("../lib/redis");
-  const redis = getRedisSafe();
-  if (!redis) {
-    return { ipFails: 0, acctFails: 0, captchaRequired: false, locked: false };
-  }
-
+  const redis = getRequiredRedis();
   const settings = await getSettings();
   const keys = failureKeys(scope, ip, email);
-  const [ipFails, acctFails] = await Promise.all([
-    redis.incr(keys.ip),
-    redis.incr(keys.account),
-  ]);
-  await Promise.all([
-    redis.expire(keys.ip, Math.ceil(settings.authWindowMs / 1000)),
-    redis.expire(keys.account, Math.ceil(settings.authWindowMs / 1000)),
-  ]);
+  let ipFails: number;
+  let acctFails: number;
+  try {
+    [ipFails, acctFails] = await Promise.all([
+      redis.incr(keys.ip),
+      redis.incr(keys.account),
+    ]);
+    await Promise.all([
+      redis.expire(keys.ip, Math.ceil(settings.authWindowMs / 1000)),
+      redis.expire(keys.account, Math.ceil(settings.authWindowMs / 1000)),
+    ]);
+  } catch {
+    logger.error("Authentication security counters could not be updated");
+    throw ApiError.serviceUnavailable("Authentication security checks are unavailable");
+  }
 
   const state = await getFailureState(scope, ip, email, captchaThreshold, lockThreshold);
   if (state.captchaRequired && (acctFails === captchaThreshold || ipFails === captchaThreshold + 2)) {
@@ -158,11 +173,14 @@ async function recordFailure(
 }
 
 async function resetFailures(scope: string, ip: string, email: string): Promise<void> {
-  const { getRedisSafe } = await import("../lib/redis");
-  const redis = getRedisSafe();
-  if (!redis) return;
+  const redis = getRequiredRedis();
   const keys = failureKeys(scope, ip, email);
-  await Promise.all([redis.del(keys.ip), redis.del(keys.account)]);
+  try {
+    await Promise.all([redis.del(keys.ip), redis.del(keys.account)]);
+  } catch {
+    logger.error("Authentication security counters could not be reset");
+    throw ApiError.serviceUnavailable("Authentication security checks are unavailable");
+  }
 }
 
 export class AuthSecurityService {

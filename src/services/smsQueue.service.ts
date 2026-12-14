@@ -1,40 +1,82 @@
 import { getRedisSafe } from "../lib/redis";
 import { env } from "../config/env";
 import { logger } from "../utils/logger";
+import { ApiError } from "../utils/ApiError";
 
 /**
- * SMS Queue Service using Upstash Redis.
+ * SMS Queue Service using Redis.
  * Manages device-specific queues and enforces minimum delay between sends.
  */
 
 const QUEUE_PREFIX = "sms:queue:";
+const QUEUE_MEMBERS_PREFIX = "sms:queue_members:";
 const LAST_SEND_PREFIX = "sms:last_send:";
 const DEVICE_LOCK_PREFIX = "sms:device_lock:";
+
+const ENQUEUE_SCRIPT = `
+local added = 0
+for i = 1, #ARGV do
+  if redis.call("SADD", KEYS[2], ARGV[i]) == 1 then
+    redis.call("RPUSH", KEYS[1], ARGV[i])
+    added = added + 1
+  end
+end
+return added
+`;
+
+const POP_SCRIPT = `
+local jobId = redis.call("LPOP", KEYS[1])
+if jobId then
+  redis.call("SREM", KEYS[2], jobId)
+end
+return jobId
+`;
+
+const CLEAR_QUEUE_SCRIPT = `
+return redis.call("DEL", KEYS[1], KEYS[2])
+`;
+
+async function runRedisCommand<T>(command: () => Promise<T>): Promise<T> {
+  try {
+    return await command();
+  } catch {
+    throw ApiError.serviceUnavailable("SMS queue is unavailable");
+  }
+}
 
 export class SmsQueueService {
   /**
    * Enqueue job IDs to a device's queue.
    */
-  static async enqueueJobs(deviceId: string, jobIds: string[]): Promise<void> {
+  static async enqueueJobs(deviceId: string, jobIds: string[]): Promise<number> {
     const redis = getRedisSafe();
     if (!redis) {
       logger.error("Redis not configured. Jobs cannot be enqueued.", {
         deviceId,
         jobCount: jobIds.length,
       });
-      throw new Error("SMS queue is unavailable");
+      throw ApiError.serviceUnavailable("SMS queue is unavailable");
     }
 
+    if (jobIds.length === 0) return 0;
+
     const queueKey = `${QUEUE_PREFIX}${deviceId}`;
+    const membersKey = `${QUEUE_MEMBERS_PREFIX}${deviceId}`;
+    const addedCount = await runRedisCommand(() =>
+      redis.createScript<number>(ENQUEUE_SCRIPT).eval(
+        [queueKey, membersKey],
+        jobIds
+      )
+    );
 
-    // Push all job IDs to the list (RPUSH for FIFO)
-    await redis.rpush(queueKey, ...jobIds);
-
-    logger.info("Jobs enqueued", {
-      deviceId,
-      jobCount: jobIds.length,
-      queueKey,
-    });
+    if (addedCount > 0) {
+      logger.info("Jobs enqueued", {
+        deviceId,
+        jobCount: addedCount,
+        queueKey,
+      });
+    }
+    return addedCount;
   }
 
   /**
@@ -46,13 +88,16 @@ export class SmsQueueService {
     deviceId: string
   ): Promise<{ jobId: string | null; waitMs?: number }> {
     const redis = getRedisSafe();
-    if (!redis) return { jobId: null };
+    if (!redis) {
+      throw ApiError.serviceUnavailable("SMS queue is unavailable");
+    }
 
     const lastSendKey = `${LAST_SEND_PREFIX}${deviceId}`;
     const queueKey = `${QUEUE_PREFIX}${deviceId}`;
+    const membersKey = `${QUEUE_MEMBERS_PREFIX}${deviceId}`;
 
     // Check minimum delay
-    const lastSendStr = await redis.get(lastSendKey);
+    const lastSendStr = await runRedisCommand(() => redis.get(lastSendKey));
 
     if (lastSendStr) {
       const lastSendTime = parseInt(String(lastSendStr), 10);
@@ -65,17 +110,23 @@ export class SmsQueueService {
       }
     }
 
-    // Pop the first job from the queue (LPOP for FIFO)
-    const jobId = await redis.lpop(queueKey);
+    const jobId = await runRedisCommand(() =>
+      redis.createScript<string | null>(POP_SCRIPT).eval(
+        [queueKey, membersKey],
+        []
+      )
+    );
 
     if (!jobId) {
       return { jobId: null };
     }
 
     // Record send timestamp
-    await redis.set(lastSendKey, String(Date.now()), {
-      ex: Math.ceil(env.SMS_MIN_DELAY_MS / 1000) + 60,
-    });
+    await runRedisCommand(() =>
+      redis.set(lastSendKey, String(Date.now()), {
+        ex: Math.ceil(env.SMS_MIN_DELAY_MS / 1000) + 60,
+      })
+    );
 
     return { jobId: String(jobId) };
   }
@@ -85,10 +136,12 @@ export class SmsQueueService {
    */
   static async getQueueLength(deviceId: string): Promise<number> {
     const redis = getRedisSafe();
-    if (!redis) return 0;
+    if (!redis) {
+      throw ApiError.serviceUnavailable("SMS queue is unavailable");
+    }
 
     const queueKey = `${QUEUE_PREFIX}${deviceId}`;
-    const length = await redis.llen(queueKey);
+    const length = await runRedisCommand(() => redis.llen(queueKey));
     return Number(length) || 0;
   }
 
@@ -97,10 +150,26 @@ export class SmsQueueService {
    */
   static async clearDeviceQueue(deviceId: string): Promise<void> {
     const redis = getRedisSafe();
-    if (!redis) return;
+    if (!redis) {
+      logger.warn("Redis unavailable; MongoDB cancellation state remains authoritative", {
+        deviceId,
+      });
+      return;
+    }
 
     const queueKey = `${QUEUE_PREFIX}${deviceId}`;
-    await redis.del(queueKey);
+    const membersKey = `${QUEUE_MEMBERS_PREFIX}${deviceId}`;
+    try {
+      await redis.createScript<number>(CLEAR_QUEUE_SCRIPT).eval(
+        [queueKey, membersKey],
+        []
+      );
+    } catch {
+      logger.warn("Redis queue cleanup failed; MongoDB cancellation state remains authoritative", {
+        deviceId,
+      });
+      return;
+    }
 
     logger.info("Device queue cleared", { deviceId });
   }
@@ -114,15 +183,19 @@ export class SmsQueueService {
     lockDurationMs: number = 30000
   ): Promise<boolean> {
     const redis = getRedisSafe();
-    if (!redis) return true; // No Redis = no lock (dev mode)
+    if (!redis) {
+      throw ApiError.serviceUnavailable("SMS queue is unavailable");
+    }
 
     const lockKey = `${DEVICE_LOCK_PREFIX}${deviceId}`;
 
     // SET NX with expiry
-    const result = await redis.set(lockKey, "1", {
-      nx: true,
-      px: lockDurationMs,
-    });
+    const result = await runRedisCommand(() =>
+      redis.set(lockKey, "1", {
+        nx: true,
+        px: lockDurationMs,
+      })
+    );
 
     return result === "OK";
   }
@@ -132,9 +205,11 @@ export class SmsQueueService {
    */
   static async releaseDeviceLock(deviceId: string): Promise<void> {
     const redis = getRedisSafe();
-    if (!redis) return;
+    if (!redis) {
+      throw ApiError.serviceUnavailable("SMS queue is unavailable");
+    }
 
     const lockKey = `${DEVICE_LOCK_PREFIX}${deviceId}`;
-    await redis.del(lockKey);
+    await runRedisCommand(() => redis.del(lockKey));
   }
 }

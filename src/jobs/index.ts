@@ -5,6 +5,7 @@ import { runDeviceOfflineMarkerJob } from "./deviceOfflineMarker.job";
 import { runTokenCleanupJob } from "./tokenCleanup.job";
 import { logger } from "../utils/logger";
 import { runScheduledSmsJob } from "./scheduledSms.job";
+import { runSmsQueueRecoveryJob } from "./smsQueueRecovery.job";
 
 /**
  * Register all scheduled jobs.
@@ -12,6 +13,13 @@ import { runScheduledSmsJob } from "./scheduledSms.job";
  */
 export function registerAllJobs(): void {
   const jobs: JobDefinition[] = [
+    {
+      name: "sms_queue_recovery",
+      description: "Re-enqueues MongoDB jobs that are still queued",
+      intervalMs: 30 * 1000,
+      handler: runSmsQueueRecoveryJob,
+      enabled: true,
+    },
     {
       name: "scheduled_sms",
       description: "Queues due one-time scheduled SMS messages through the normal SMS service",

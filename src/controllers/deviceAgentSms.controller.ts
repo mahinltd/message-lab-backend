@@ -69,34 +69,31 @@ export const fetchNextJob = asyncHandler(
         return;
       }
 
-      // Fetch job details
-      const job = await SmsJob.findById(queueResult.jobId);
+      const job = await SmsJob.findOneAndUpdate(
+        {
+          _id: queueResult.jobId,
+          deviceId,
+          status: "queued",
+        },
+        {
+          $set: {
+            status: "processing",
+            lockedAt: new Date(),
+            lockedBy: deviceId,
+          },
+          $inc: { attempts: 1 },
+        },
+        { new: true }
+      );
 
       if (!job) {
         await SmsQueueService.releaseDeviceLock(deviceId);
         res.status(200).json({
           success: true,
-          data: { job: null, message: "Job not found" },
+          data: { job: null, message: "Job already claimed or processed" },
         });
         return;
       }
-
-      // Skip if already processed
-      if (job.status !== "queued") {
-        await SmsQueueService.releaseDeviceLock(deviceId);
-        res.status(200).json({
-          success: true,
-          data: { job: null, message: "Job already processed" },
-        });
-        return;
-      }
-
-      // Update job status to processing
-      job.status = "processing";
-      job.lockedAt = new Date();
-      job.lockedBy = deviceId;
-      job.attempts += 1;
-      await job.save();
 
       // Update campaign status to processing if not already
       await SmsCampaign.findByIdAndUpdate(job.campaignId, {

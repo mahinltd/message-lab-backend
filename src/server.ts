@@ -9,6 +9,7 @@ import { initializeCloudinary } from "./lib/cloudinary";
 import { seedDefaultContent } from "./seed/defaultContent";
 import { registerAllJobs, jobRunner } from "./jobs";
 import { logger } from "./utils/logger";
+import { runSmsQueueRecoveryJob } from "./jobs/smsQueueRecovery.job";
 
 const server = http.createServer(app);
 
@@ -24,6 +25,13 @@ async function startServer(): Promise<void> {
 
     // Seed default content on startup
     await seedDefaultContent();
+
+    const queueRecovery = await runSmsQueueRecoveryJob();
+    if (!queueRecovery.success) {
+      logger.warn("Initial SMS queue recovery did not complete", {
+        error: queueRecovery.error,
+      });
+    }
 
     // Register and start scheduled jobs
     registerAllJobs();
