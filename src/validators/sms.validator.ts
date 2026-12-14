@@ -50,16 +50,20 @@ export const reportIncomingSmsSchema = z.object({
 
 export type ReportIncomingSmsInput = z.infer<typeof reportIncomingSmsSchema>;
 
-const incomingSmsBatchItemSchema = z.object({
+export const incomingSmsBatchItemSchema = z.object({
   clientMessageId: z.string().trim().min(1).max(128),
-  senderNumber: z.string().trim().min(5).max(20),
-  messageBody: z.string().min(1).max(2000),
+  sender: z.string().trim().min(5).max(20),
+  body: z.string().min(1).max(2000),
   receivedAt: z.string().datetime().optional(),
   simSubscriptionId: simSubscriptionIdSchema.nullable().optional(),
 });
 
 export const reportIncomingSmsBatchSchema = z.object({
-  messages: z.array(incomingSmsBatchItemSchema).min(1).max(100),
+  messages: z.array(z.record(z.string(), z.unknown())).min(1).max(100),
+});
+
+export const incomingSmsClientMessageIdSchema = z.object({
+  clientMessageId: z.string().trim().min(1).max(128),
 });
 
 export const deviceMessagesQuerySchema = z.object({

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  incomingSmsBatchItemSchema,
+  incomingSmsClientMessageIdSchema,
   reportIncomingSmsBatchSchema,
   reportJobStatusSchema,
   sendBulkSmsSchema,
@@ -41,25 +43,38 @@ test("validates inbound SMS batches with client IDs and a bounded batch size", (
     messages: [
       {
         clientMessageId: "message-1",
-        senderNumber: "+8801712345678",
-        messageBody: "Your code is 492817",
+        sender: "+8801712345678",
+        body: "Your code is 492817",
         simSubscriptionId: 12,
       },
     ],
   });
-  assert.equal(batch.messages[0].simSubscriptionId, "12");
+  assert.equal(
+    incomingSmsBatchItemSchema.parse(batch.messages[0]).simSubscriptionId,
+    "12"
+  );
+  assert.equal(
+    incomingSmsBatchItemSchema.safeParse({
+      clientMessageId: "message-2",
+      sender: "+8801712345678",
+      body: "",
+    }).success,
+    false
+  );
   assert.throws(() =>
     reportIncomingSmsBatchSchema.parse({
       messages: Array.from({ length: 101 }, (_, index) => ({
         clientMessageId: `message-${index}`,
-        senderNumber: "+8801712345678",
-        messageBody: "A message",
+        sender: "+8801712345678",
+        body: "A message",
       })),
     })
   );
-  assert.throws(() =>
-    reportIncomingSmsBatchSchema.parse({
-      messages: [{ senderNumber: "+8801712345678", messageBody: "Missing ID" }],
-    })
+  assert.equal(
+    incomingSmsClientMessageIdSchema.safeParse({
+      senderNumber: "+8801712345678",
+      messageBody: "Missing ID",
+    }).success,
+    false
   );
 });

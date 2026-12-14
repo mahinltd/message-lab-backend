@@ -185,16 +185,15 @@ export const getDeviceMessages = asyncHandler(
       return {
         id: job._id.toString(),
         direction: "sent",
-        number: job.originalRecipient || job.recipient,
-        maskedText: messagePreview(job.messageBody, type),
+        address: job.originalRecipient || job.recipient,
+        preview: messagePreview(job.messageBody, type),
         status,
         failureReason: type === "otp"
           ? null
           : job.failureReason
           ? maskMessageText(job.failureReason)
           : null,
-        simSubscriptionId:
-          job.actualSimSubscriptionId ?? job.simSubscriptionId ?? null,
+        sim: job.actualSimSubscriptionId ?? job.simSubscriptionId ?? null,
         timestamp,
         cursorTimestamp: job.createdAt,
         canRetry:
@@ -211,14 +210,14 @@ export const getDeviceMessages = asyncHandler(
     const incomingItems = matchedIncoming.map((item) => ({
       id: item._id.toString(),
       direction: "received",
-      number: item.senderNumber,
-      maskedText: messagePreview(
+      address: item.senderNumber,
+      preview: messagePreview(
         decryptIncomingSmsBody(item),
         "received"
       ),
       status: "received",
       failureReason: null,
-      simSubscriptionId: item.simSubscriptionId ?? null,
+      sim: item.simSubscriptionId ?? null,
       timestamp: item.receivedAt,
       cursorTimestamp: item.receivedAt,
       canRetry: false,

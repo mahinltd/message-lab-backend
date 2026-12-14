@@ -17,6 +17,8 @@ import {
   isIncomingSmsEncryptionConfigured,
 } from "../utils/incomingSmsCrypto";
 import {
+  incomingSmsBatchItemSchema,
+  incomingSmsClientMessageIdSchema,
   reportIncomingSmsBatchSchema,
 } from "../validators/sms.validator";
 
@@ -392,12 +394,38 @@ export const reportIncomingSmsBatch = asyncHandler(
     }
 
     const { messages } = reportIncomingSmsBatchSchema.parse(req.body);
-    const results: Array<{ clientMessageId: string; id: string }> = [];
-    for (const message of messages) {
+    const accepted: string[] = [];
+    const rejected: Array<{ clientMessageId: string; reason: string }> = [];
+    const seenIds = new Set<string>();
+
+    for (const rawMessage of messages) {
+      const parsedId = incomingSmsClientMessageIdSchema.safeParse(rawMessage);
+      if (!parsedId.success) {
+        throw ApiError.badRequest(
+          "Each inbound SMS item must include a valid clientMessageId"
+        );
+      }
+
+      const clientMessageId = parsedId.data.clientMessageId;
+      if (seenIds.has(clientMessageId)) {
+        rejected.push({
+          clientMessageId,
+          reason: "DUPLICATE_CLIENT_MESSAGE_ID",
+        });
+        continue;
+      }
+      seenIds.add(clientMessageId);
+
+      const parsedMessage = incomingSmsBatchItemSchema.safeParse(rawMessage);
+      if (!parsedMessage.success) {
+        rejected.push({ clientMessageId, reason: "INVALID_MESSAGE" });
+        continue;
+      }
+      const message = parsedMessage.data;
       const receivedAt = message.receivedAt
         ? new Date(message.receivedAt)
         : new Date();
-      const encryptedBody = encryptIncomingSmsBody(message.messageBody);
+      const encryptedBody = encryptIncomingSmsBody(message.body);
       try {
         const record = await IncomingSms.findOneAndUpdate(
           {
@@ -408,8 +436,8 @@ export const reportIncomingSmsBatch = asyncHandler(
             $setOnInsert: {
               userId: deviceInfo.userId,
               deviceId: deviceInfo.deviceId,
-              clientMessageId: message.clientMessageId,
-              senderNumber: message.senderNumber,
+              clientMessageId,
+              senderNumber: message.sender,
               ...encryptedBody,
               simSubscriptionId: message.simSubscriptionId ?? null,
               receivedAt,
@@ -420,27 +448,24 @@ export const reportIncomingSmsBatch = asyncHandler(
           },
           { upsert: true, new: true }
         ).select("_id");
-        results.push({
-          clientMessageId: message.clientMessageId,
-          id: record._id.toString(),
-        });
+        if (!record) {
+          throw ApiError.internal("Inbound SMS could not be stored");
+        }
+        accepted.push(clientMessageId);
       } catch (error) {
         if ((error as { code?: number }).code !== 11000) throw error;
         const existing = await IncomingSms.findOne({
           deviceId: deviceInfo.deviceId,
-          clientMessageId: message.clientMessageId,
+          clientMessageId,
         }).select("_id");
         if (!existing) throw error;
-        results.push({
-          clientMessageId: message.clientMessageId,
-          id: existing._id.toString(),
-        });
+        accepted.push(clientMessageId);
       }
     }
 
     res.status(200).json({
       success: true,
-      data: { messages: results },
+      data: { accepted, rejected },
     });
   }
 );
