@@ -1,0 +1,239 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Message Lab — SIM Settings</title>
+  <script>try { if (localStorage.getItem('ml_theme') === 'dark') document.documentElement.classList.add('dark'); } catch(e) {}</script>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'brand-primary': '#3843D0',
+        'on-brand-primary': '#FFFFFF',
+        'accent': '#FF8A1F',
+        'on-accent': '#301400',
+        'success': '#0F9D6B',
+        'on-success': '#002113',
+        'success-container': '#E6F7F0',
+        'on-success-container': '#005235',
+        'warning': '#B45309',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FFEDE5',
+        'on-warning-container': '#763300',
+        'error': '#D92D20',
+        'on-error': '#FFFFFF',
+        'error-container': '#FFEDEA',
+        'on-error-container': '#930002',
+        'light-primary': '#3843D0',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-pressed': '#2A33A8',
+        'light-primary-tint': '#ECEEFC',
+        'light-on-primary-tint': '#242FC0',
+        'light-background': '#F7F8FC',
+        'light-on-background': '#0F172A',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#0F172A',
+        'light-surface-variant': '#F1F3F9',
+        'light-on-surface-variant': '#5B6478',
+        'light-border': '#E4E7F0',
+        'light-outline': '#5B6478',
+        'light-outline-variant': '#E4E7F0',
+        'dark-primary': '#7A85FF',
+        'dark-on-primary': '#00046A',
+        'dark-primary-pressed': '#5C67F2',
+        'dark-primary-tint': '#242FC0',
+        'dark-on-primary-tint': '#E0E0FF',
+        'dark-background': '#0F1420',
+        'dark-on-background': '#F1F5F9',
+        'dark-surface': '#171D2D',
+        'dark-on-surface': '#F1F5F9',
+        'dark-surface-variant': '#21293E',
+        'dark-on-surface-variant': '#A2ABC1',
+        'dark-border': '#2C354D',
+        'dark-outline': '#A2ABC1',
+        'dark-outline-variant': '#2C354D',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'page-margin': '20px',
+        'xl': '24px',
+        '2xl': '32px',
+        'section': '24px',
+      },
+      fontFamily: {
+        'title': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'caption': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'title-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'headline-sm': ['18px', { lineHeight: '26px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'caption-sm': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-lg': ['22px', { lineHeight: '28px', letterSpacing: '2px', fontWeight: '700' }],
+        'mono-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background font-body antialiased">
+  <div class="min-h-[884px] flex flex-col max-w-[420px] mx-auto pb-[88px]" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <!-- Contextual Header with Back Button -->
+    <header class="flex items-center gap-sm px-page-margin pt-lg pb-md">
+      <a href="../06-dashboard/Dashboard.html" aria-label="Back to Dashboard" class="inline-flex items-center justify-center w-[48px] h-[48px] -ml-sm rounded-md hover:bg-light-surface-variant dark:hover:bg-dark-surface-variant text-light-on-surface dark:text-dark-on-surface">
+        <span class="material-symbols-outlined text-[22px]" aria-hidden="true">arrow_back</span>
+      </a>
+      <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface">SIM settings</h1>
+    </header>
+
+    <main class="flex-1 flex flex-col gap-xl px-page-margin">
+      <!-- Default SIM for Sending -->
+      <section class="flex flex-col gap-sm">
+        <div class="flex flex-col gap-xs">
+          <h2 data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface-variant dark:text-dark-on-surface-variant">Default SIM for sending</h2>
+          <p data-design-text-token="caption-sm" class="font-caption text-caption-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Used when your web dashboard does not pick a specific SIM.</p>
+        </div>
+
+        <div class="flex flex-col gap-sm" role="radiogroup" aria-label="Default SIM for sending">
+          <label class="flex items-center justify-between gap-md p-lg rounded-lg bg-light-surface dark:bg-dark-surface border-2 border-light-primary dark:border-dark-primary cursor-pointer">
+            <div class="flex items-center gap-md">
+              <span class="material-symbols-outlined text-[22px] text-light-primary dark:text-dark-primary" aria-hidden="true">sim_card</span>
+              <div class="flex flex-col">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">SIM 1 • Grameenphone</span>
+                <span data-design-text-token="caption-sm" class="font-caption text-caption-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">+880 1712-345678 • 4G Strong</span>
+              </div>
+            </div>
+            <input type="radio" name="default_sim" value="sim1" checked class="w-5 h-5 text-light-primary focus:ring-light-primary">
+          </label>
+
+          <label class="flex items-center justify-between gap-md p-lg rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border cursor-pointer">
+            <div class="flex items-center gap-md">
+              <span class="material-symbols-outlined text-[22px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">sim_card</span>
+              <div class="flex flex-col">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">SIM 2 • Robi</span>
+                <span data-design-text-token="caption-sm" class="font-caption text-caption-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">+880 1819-876543 • 4G Good</span>
+              </div>
+            </div>
+            <input type="radio" name="default_sim" value="sim2" class="w-5 h-5 text-light-primary focus:ring-light-primary">
+          </label>
+        </div>
+      </section>
+
+      <!-- Per-SIM On/Off Toggles -->
+      <section class="flex flex-col gap-sm">
+        <h2 data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface-variant dark:text-dark-on-surface-variant">Gateway SIM availability</h2>
+        <ul class="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border divide-y divide-light-border dark:divide-dark-border">
+          <li class="min-h-[68px] px-lg py-md flex items-center justify-between gap-md">
+            <div class="flex flex-col gap-xs">
+              <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface font-medium">Enable SIM 1 (Grameenphone)</span>
+              <span data-design-text-token="caption-sm" class="font-caption text-caption-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Allow sending &amp; receiving via SIM 1</span>
+            </div>
+            <button type="button" role="switch" aria-checked="true" aria-label="Enable SIM 1" class="sim-toggle relative inline-flex items-center shrink-0 w-[52px] h-[32px] rounded-full bg-light-primary dark:bg-dark-primary p-xs transition-colors duration-state-change">
+              <span class="sim-thumb w-6 h-6 rounded-full bg-white translate-x-[20px] transition-transform duration-state-change"></span>
+            </button>
+          </li>
+
+          <li class="min-h-[68px] px-lg py-md flex items-center justify-between gap-md">
+            <div class="flex flex-col gap-xs">
+              <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface font-medium">Enable SIM 2 (Robi)</span>
+              <span data-design-text-token="caption-sm" class="font-caption text-caption-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Allow sending &amp; receiving via SIM 2</span>
+            </div>
+            <button type="button" role="switch" aria-checked="true" aria-label="Enable SIM 2" class="sim-toggle relative inline-flex items-center shrink-0 w-[52px] h-[32px] rounded-full bg-light-primary dark:bg-dark-primary p-xs transition-colors duration-state-change">
+              <span class="sim-thumb w-6 h-6 rounded-full bg-white translate-x-[20px] transition-transform duration-state-change"></span>
+            </button>
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation -->
+    <nav aria-label="Bottom navigation" class="fixed bottom-0 left-0 right-0 max-w-[420px] mx-auto bg-light-surface dark:bg-dark-surface border-t border-light-border dark:border-dark-border z-20">
+      <ul class="grid grid-cols-3 h-[68px]">
+        <li>
+          <a href="../06-dashboard/Dashboard.html" aria-current="page" class="flex flex-col items-center justify-center gap-xs h-full text-light-primary dark:text-dark-primary">
+            <span class="material-symbols-outlined text-[22px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">home</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Home</span>
+          </a>
+        </li>
+        <li>
+          <a href="../09-message-log/MessageLog.html" class="flex flex-col items-center justify-center gap-xs h-full text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface">
+            <span class="material-symbols-outlined text-[22px]" aria-hidden="true">forum</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Messages</span>
+          </a>
+        </li>
+        <li>
+          <a href="../07-settings/Settings.html" class="flex flex-col items-center justify-center gap-xs h-full text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface">
+            <span class="material-symbols-outlined text-[22px]" aria-hidden="true">settings</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Settings</span>
+          </a>
+        </li>
+      </ul>
+    </nav>
+  </div>
+
+  <script>
+    (function() {
+      document.querySelectorAll('.sim-toggle').forEach(function(sw) {
+        sw.addEventListener('click', function() {
+          var on = sw.getAttribute('aria-checked') === 'true';
+          sw.setAttribute('aria-checked', String(!on));
+          sw.classList.toggle('bg-light-primary', !on);
+          sw.classList.toggle('dark:bg-dark-primary', !on);
+          sw.classList.toggle('bg-light-surface-variant', on);
+          sw.classList.toggle('dark:bg-dark-surface-variant', on);
+          var thumb = sw.querySelector('.sim-thumb');
+          if (thumb) {
+            thumb.classList.toggle('translate-x-[20px]', !on);
+            thumb.classList.toggle('translate-x-0', on);
+          }
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>
