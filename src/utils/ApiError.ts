@@ -42,13 +42,6 @@ export class ApiError extends Error {
     return new ApiError(429, message, details);
   }
 
-  static serviceUnavailable(
-    message = "Service Unavailable",
-    details?: unknown
-  ): ApiError {
-    return new ApiError(503, message, details);
-  }
-
   static internal(message = "Internal Server Error", details?: unknown): ApiError {
     return new ApiError(500, message, details, false);
   }

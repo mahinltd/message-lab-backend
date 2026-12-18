@@ -29,11 +29,7 @@ export class VerificationService {
     const redis = getRedisSafe();
     const cooldownKey = `verification_cooldown:${userId.toString()}`;
 
-    if (!redis) {
-      throw ApiError.serviceUnavailable("Email verification rate limiting is unavailable");
-    }
-
-    try {
+    if (redis) {
       const cooldownExists = await redis.exists(cooldownKey);
       if (cooldownExists) {
         const ttl = await redis.ttl(cooldownKey);
@@ -41,10 +37,6 @@ export class VerificationService {
           `Please wait ${ttl} seconds before requesting a new verification email`
         );
       }
-    } catch (error) {
-      if (error instanceof ApiError) throw error;
-      logger.error("Email verification cooldown could not be checked");
-      throw ApiError.serviceUnavailable("Email verification rate limiting is unavailable");
     }
 
     // Invalidate any existing unused tokens for this user
@@ -86,12 +78,9 @@ export class VerificationService {
     }
 
     // Set cooldown in Redis
-    try {
+    if (redis) {
       const cooldownMinutes = env.EMAIL_VERIFICATION_RESEND_COOLDOWN_MINUTES;
       await redis.set(cooldownKey, "1", "EX", cooldownMinutes * 60);
-    } catch {
-      logger.error("Email verification cooldown could not be recorded");
-      throw ApiError.serviceUnavailable("Email verification rate limiting is unavailable");
     }
 
     // Audit log

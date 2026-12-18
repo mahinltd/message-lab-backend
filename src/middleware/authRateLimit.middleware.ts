@@ -3,7 +3,6 @@ import { getRedisSafe } from "../lib/redis";
 import { ApiError } from "../utils/ApiError";
 import { getClientIp } from "../utils/ip";
 import { AuthSecurityService } from "../services/authSecurity.service";
-import { logger } from "../utils/logger";
 
 
 
@@ -20,7 +19,7 @@ export function createAuthLimiter(options: AuthLimiterOptions) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const redis = getRedisSafe();
     if (!redis) {
-      next(ApiError.serviceUnavailable("Authentication rate limiting is unavailable"));
+      next();
       return;
     }
 
@@ -44,13 +43,9 @@ export function createAuthLimiter(options: AuthLimiterOptions) {
       if (options.countOnlyFailures) {
         res.once("finish", async () => {
           if (res.statusCode < 400) return;
-          try {
-            const nextCount = await redis.incr(key);
-            if (nextCount === 1) {
-              await redis.expire(key, Math.ceil(options.windowMs / 1000));
-            }
-          } catch {
-            logger.error("Authentication failure counter could not be updated");
+          const nextCount = await redis.incr(key);
+          if (nextCount === 1) {
+            await redis.expire(key, Math.ceil(options.windowMs / 1000));
           }
         });
       } else {
@@ -66,8 +61,7 @@ export function createAuthLimiter(options: AuthLimiterOptions) {
         next(error);
         return;
       }
-      logger.error("Authentication rate limiter Redis operation failed");
-      next(ApiError.serviceUnavailable("Authentication rate limiting is unavailable"));
+      next();
     }
   };
 }

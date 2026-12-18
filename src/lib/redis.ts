@@ -3,45 +3,32 @@ import { env } from "../config/env";
 import { logger } from "../utils/logger";
 
 let redisClient: Redis | null = null;
-let redisDownAlerted = false;
 
-function alertRedisUnavailable(): void {
-  if (redisDownAlerted) return;
-  redisDownAlerted = true;
-  logger.error("Redis is unavailable; Redis-backed operations will fail closed");
-}
+export function initializeRedis(): Redis {
+  if (redisClient) return redisClient;
 
-export function initializeRedis(): void {
-  if (redisClient) return;
-
-  if (!env.REDIS_URL) {
-    alertRedisUnavailable();
-    return;
-  }
-
-  const client = new Redis(env.REDIS_URL, {
-    connectTimeout: 5000,
-    enableOfflineQueue: false,
-    maxRetriesPerRequest: 1,
-    retryStrategy: (attempt) => Math.min(attempt * 250, 3000),
+  redisClient = new Redis(env.REDIS_URL, {
+    maxRetriesPerRequest: null,
+    enableReadyCheck: true,
+    retryStrategy(times: number) {
+      return Math.min(times * 250, 3000);
+    },
   });
-  redisClient = client;
 
-  const alertForActiveClient = () => {
-    if (redisClient === client) alertRedisUnavailable();
-  };
-  client.on("error", alertForActiveClient);
-  client.on("close", alertForActiveClient);
-  client.on("reconnecting", alertForActiveClient);
-  client.on("ready", () => {
-    if (redisClient !== client) return;
-    if (redisDownAlerted) {
-      logger.info("Redis connection recovered");
-      redisDownAlerted = false;
-      return;
-    }
-    logger.info("Redis connection ready");
+  redisClient.on("connect", () => {
+    logger.info("Redis TCP connection established");
   });
+  redisClient.on("ready", () => {
+    logger.info("Redis client ready");
+  });
+  redisClient.on("error", (error) => {
+    logger.error("Redis connection error", error);
+  });
+  redisClient.on("close", () => {
+    logger.warn("Redis connection closed");
+  });
+
+  return redisClient;
 }
 
 export function getRedis(): Redis {
@@ -56,26 +43,20 @@ export function getRedisSafe(): Redis | null {
   return redisClient;
 }
 
-export function disconnectRedis(): void {
-  const client = redisClient;
-  redisClient = null;
-  if (!client) return;
-  client.disconnect();
-}
-
-export async function checkRedisHealth(): Promise<
-  "connected" | "not_configured" | "error"
-> {
-  if (!redisClient) {
-    return "not_configured";
-  }
+export async function checkRedisHealth(): Promise<"connected" | "error"> {
+  if (!redisClient) return "error";
 
   try {
     const response = await redisClient.ping();
-    if (response !== "PONG") throw new Error("Redis health check returned an unexpected response");
-    return "connected";
-  } catch {
-    alertRedisUnavailable();
+    return response === "PONG" ? "connected" : "error";
+  } catch (error) {
+    logger.error("Redis health check failed", error);
     return "error";
   }
+}
+
+export async function disconnectRedis(): Promise<void> {
+  if (!redisClient) return;
+  await redisClient.quit();
+  redisClient = null;
 }

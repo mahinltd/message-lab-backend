@@ -9,15 +9,8 @@ type MongoDuplicateKeyError = {
   keyValue?: Record<string, unknown>;
 };
 
-export function serializeError(error: unknown): Record<string, unknown> {
+function serializeError(error: unknown): Record<string, unknown> {
   if (error instanceof Error) {
-    if (error.name === "ZodError") {
-      return {
-        name: error.name,
-        message: "Request validation failed",
-      };
-    }
-
     return {
       name: error.name,
       message: error.message,
@@ -28,27 +21,6 @@ export function serializeError(error: unknown): Record<string, unknown> {
   return {
     message: String(error),
   };
-}
-
-const SAFE_PRODUCTION_ERROR_CODES = new Set([
-  "PAIRING_CODE_INVALID",
-  "PAIRING_CODE_EXPIRED",
-  "DEVICE_LIMIT_REACHED",
-]);
-
-export function getProductionErrorDetails(
-  error: unknown
-): { code: string } | undefined {
-  if (!(error instanceof ApiError)) return undefined;
-  const details = error.details;
-  if (!details || typeof details !== "object" || !("code" in details)) {
-    return undefined;
-  }
-
-  const code = details.code;
-  return typeof code === "string" && SAFE_PRODUCTION_ERROR_CODES.has(code)
-    ? { code }
-    : undefined;
 }
 
 export function errorMiddleware(
@@ -99,7 +71,7 @@ export function errorMiddleware(
   } else if (err instanceof Error && err.name === "ZodError") {
     statusCode = 400;
     message = "Validation failed";
-    details = undefined;
+    details = err;
   } else if (err instanceof Error && err.message === "Not allowed by CORS") {
     statusCode = 403;
     message = "CORS policy does not allow this origin";
@@ -112,7 +84,7 @@ export function errorMiddleware(
   const logPayload = {
     requestId,
     method: req.method,
-    path: req.path,
+    originalUrl: req.originalUrl,
     ip: req.ip,
     statusCode,
     error: serializeError(err),
@@ -127,7 +99,7 @@ export function errorMiddleware(
   res.status(statusCode).json({
     success: false,
     message,
-    details: isProduction ? getProductionErrorDetails(err) : details,
+    details: isProduction ? undefined : details,
     requestId,
   });
 }

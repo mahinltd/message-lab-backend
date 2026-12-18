@@ -42,11 +42,7 @@ const envSchema = z.object({
   JWT_ACCESS_SECRET: optionalSecret,
   JWT_REFRESH_SECRET: optionalSecret,
 
-  REDIS_URL: optionalUrl,
-  INCOMING_SMS_ENCRYPTION_KEY: z.preprocess(
-    (value) => (value === "" ? undefined : value),
-    z.string().regex(/^[0-9a-fA-F]{64}$/).optional()
-  ),
+  REDIS_URL: z.string().url().startsWith("redis://", "REDIS_URL must start with redis://"),
 
   RESEND_API_KEY: optionalString,
   TURNSTILE_SECRET_KEY: optionalString,

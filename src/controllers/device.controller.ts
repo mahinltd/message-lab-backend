@@ -1,10 +1,7 @@
 import { Request, Response } from "express";
 import { asyncHandler } from "../utils/asyncHandler";
 import { DeviceService } from "../services/device.service";
-import {
-  generatePairingCodeSchema,
-  incomingSmsConsentSchema,
-} from "../validators/device.validator";
+import { generatePairingCodeSchema } from "../validators/device.validator";
 import { ApiError } from "../utils/ApiError";
 
 /**
@@ -155,23 +152,5 @@ export const deleteDevice = asyncHandler(
       success: true,
       message: "Device deleted successfully",
     });
-  }
-);
-
-export const updateIncomingSmsConsent = asyncHandler(
-  async (req: Request, res: Response) => {
-    if (!req.user) {
-      throw ApiError.unauthorized("Authentication required");
-    }
-
-    const input = incomingSmsConsentSchema.parse(req.body);
-    const data = await DeviceService.setIncomingSmsForwardingConsent(
-      req.user.userId,
-      String(req.params.deviceId),
-      input.enabled,
-      req
-    );
-
-    res.status(200).json({ success: true, data });
   }
 );

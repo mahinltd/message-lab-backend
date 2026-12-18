@@ -2,8 +2,6 @@ import mongoose from "mongoose";
 import { env } from "../config/env";
 import { logger } from "../utils/logger";
 import { ensureSmsCampaignIndexes } from "../models/SmsCampaign";
-import { IncomingSms } from "../models/IncomingSms";
-import { SmsJob } from "../models/SmsJob";
 
 mongoose.set("strictQuery", true);
 
@@ -33,8 +31,6 @@ export async function connectDatabase(): Promise<void> {
 
   await mongoose.connect(env.MONGODB_URI);
   await ensureSmsCampaignIndexes();
-  await IncomingSms.createIndexes();
-  await SmsJob.createIndexes();
 }
 
 export async function disconnectDatabase(): Promise<void> {

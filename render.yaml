@@ -6,4 +6,7 @@ services:
     buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /api/v1/health
+    envVars:
+      - key: REDIS_URL
+        sync: false
     autoDeploy: true

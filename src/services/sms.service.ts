@@ -12,8 +12,6 @@ import { Request } from "express";
 import { SendBulkSmsInput } from "../validators/sms.validator";
 import { SubscriptionService } from "./subscription.service";
 import { SmsUsageService } from "./smsUsage.service";
-import { redactOtpCampaign } from "../utils/messagePrivacy";
-import { resolveSimSubscriptionId } from "../utils/simSelection";
 
 const MAX_MESSAGE_LENGTH = 2000;
 
@@ -29,7 +27,6 @@ export class SmsService {
     input: SendBulkSmsInput,
     req: Request,
     idempotencyKey?: string,
-    otpExpiresAt?: Date,
   ): Promise<{
     campaignId: string;
     totalRecipients: number;
@@ -55,11 +52,6 @@ export class SmsService {
         "No active device found. Please connect a device first."
       );
     }
-    const simSubscriptionId = resolveSimSubscriptionId(
-      device.sims || [],
-      device.defaultSubscriptionId,
-      input.simSubscriptionId
-    );
 
     // Parse and validate recipients
     const parsed = parseRecipientList(input.recipients);
@@ -120,35 +112,16 @@ export class SmsService {
           .map((n) => n.trim())
           .filter((n) => n.length > 0)[index] || recipient,
         messageBody: input.messageBody,
-        ...(otpExpiresAt ? { otpExpiresAt } : {}),
-        simSubscriptionId,
         status: "queued" as const,
         smsParts: smsInfo.parts,
       }));
 
       await SmsJob.insertMany(jobs);
       const createdJobs = await SmsJob.find({ campaignId: campaign._id }).select("_id");
-      try {
-        await SmsQueueService.enqueueJobs(deviceId, createdJobs.map((j) => j._id.toString()));
-      } catch {
-        logger.warn("SMS jobs remain queued in MongoDB and will be recovered", {
-          campaignId: campaign._id.toString(),
-          jobCount: createdJobs.length,
-        });
-      }
+      await SmsQueueService.enqueueJobs(deviceId, createdJobs.map((j) => j._id.toString()));
     } catch (error) {
       if (campaign) {
-        const failedAt = new Date();
-        await SmsJob.updateMany(
-          { campaignId: campaign._id },
-          {
-            $set: {
-              status: "failed",
-              failedAt,
-              failureReason: "SMS queue unavailable",
-            },
-          }
-        );
+        await SmsJob.updateMany({ campaignId: campaign._id }, { $set: { status: "failed", failureReason: "SMS queue unavailable" } });
         await SmsCampaign.updateOne({ _id: campaign._id }, { $set: { status: "failed", completedAt: new Date(), cancelReason: "SMS queue unavailable" } });
       }
       await SmsUsageService.release(userId, reservedMessages);
@@ -218,7 +191,7 @@ export class SmsService {
     }
 
     return {
-      ...redactOtpCampaign(campaign),
+      ...campaign,
       jobStatusBreakdown: statusBreakdown,
     };
   }
@@ -242,7 +215,7 @@ export class SmsService {
       SmsCampaign.countDocuments({ userId }),
     ]);
 
-    return { campaigns: campaigns.map(redactOtpCampaign), total };
+    return { campaigns, total };
   }
 
   /**

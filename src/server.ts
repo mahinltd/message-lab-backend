@@ -3,13 +3,12 @@ import http from "http";
 import app from "./app";
 import { env } from "./config/env";
 import { connectDatabase, disconnectDatabase } from "./lib/mongodb";
-import { disconnectRedis, initializeRedis } from "./lib/redis";
+import { initializeRedis, checkRedisHealth, disconnectRedis } from "./lib/redis";
 import { initializeResend } from "./lib/resend";
 import { initializeCloudinary } from "./lib/cloudinary";
 import { seedDefaultContent } from "./seed/defaultContent";
 import { registerAllJobs, jobRunner } from "./jobs";
 import { logger } from "./utils/logger";
-import { runSmsQueueRecoveryJob } from "./jobs/smsQueueRecovery.job";
 
 const server = http.createServer(app);
 
@@ -18,6 +17,10 @@ let isShuttingDown = false;
 async function startServer(): Promise<void> {
   try {
     initializeRedis();
+    const redisStatus = await checkRedisHealth();
+    if (redisStatus !== "connected") {
+      throw new Error("Redis startup health check failed");
+    }
     initializeResend();
     initializeCloudinary();
 
@@ -25,13 +28,6 @@ async function startServer(): Promise<void> {
 
     // Seed default content on startup
     await seedDefaultContent();
-
-    const queueRecovery = await runSmsQueueRecoveryJob();
-    if (!queueRecovery.success) {
-      logger.warn("Initial SMS queue recovery did not complete", {
-        error: queueRecovery.error,
-      });
-    }
 
     // Register and start scheduled jobs
     registerAllJobs();
@@ -61,7 +57,7 @@ function gracefulShutdown(signal: string): void {
   server.close(async () => {
     try {
       await disconnectDatabase();
-      disconnectRedis();
+      await disconnectRedis();
       logger.info("Graceful shutdown completed.");
       process.exit(0);
     } catch (error) {

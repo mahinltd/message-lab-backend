@@ -13,7 +13,6 @@ declare global {
         deviceName: string;
         status: string;
         gatewayState: "on" | "off";
-        incomingSmsForwardingEnabled: boolean;
       };
     }
   }

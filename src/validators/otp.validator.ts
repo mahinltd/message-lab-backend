@@ -1,9 +1,7 @@
 import { z } from "zod";
-import { simSubscriptionIdSchema } from "./device.validator";
 
 export const createOtpSchema = z.object({
   recipient: z.string().min(5).max(20),
-  simSubscriptionId: simSubscriptionIdSchema.nullable().optional(),
   reference: z.string().max(100).optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
 });

@@ -4,10 +4,6 @@ import { DeviceService } from "../services/device.service";
 import {
   pairDeviceSchema,
   heartbeatSchema,
-  deviceGatewaySchema,
-  renameDeviceSchema,
-  updateDeviceSimsSchema,
-  incomingSmsConsentSchema,
 } from "../validators/device.validator";
 import { ApiError } from "../utils/ApiError";
 
@@ -154,106 +150,5 @@ export const disableGateway = asyncHandler(
       success: true,
       message: "Gateway disabled successfully",
     });
-  }
-);
-
-export const getDeviceDashboard = asyncHandler(
-  async (req: Request, res: Response) => {
-    if (!req.device) {
-      throw ApiError.unauthorized("Device authentication required");
-    }
-
-    const data = await DeviceService.getDeviceDashboard(req.device.deviceId);
-    res.status(200).json({ success: true, data });
-  }
-);
-
-export const updateDeviceGateway = asyncHandler(
-  async (req: Request, res: Response) => {
-    if (!req.device) {
-      throw ApiError.unauthorized("Device authentication required");
-    }
-
-    const input = deviceGatewaySchema.parse(req.body);
-    const data = await DeviceService.setGatewayEnabled(
-      req.device.deviceId,
-      input.enabled,
-      req
-    );
-    res.status(200).json({ success: true, data });
-  }
-);
-
-export const renameAgentDevice = asyncHandler(
-  async (req: Request, res: Response) => {
-    if (!req.device) {
-      throw ApiError.unauthorized("Device authentication required");
-    }
-
-    const input = renameDeviceSchema.parse(req.body);
-    const data = await DeviceService.renameDevice(
-      req.device.deviceId,
-      input.deviceName,
-      req
-    );
-    res.status(200).json({ success: true, data });
-  }
-);
-
-export const getDeviceSimSettings = asyncHandler(
-  async (req: Request, res: Response) => {
-    if (!req.device) {
-      throw ApiError.unauthorized("Device authentication required");
-    }
-
-    const data = await DeviceService.getDeviceSimSettings(req.device.deviceId);
-    res.status(200).json({ success: true, data });
-  }
-);
-
-export const updateDeviceSimSettings = asyncHandler(
-  async (req: Request, res: Response) => {
-    if (!req.device) {
-      throw ApiError.unauthorized("Device authentication required");
-    }
-
-    const input = updateDeviceSimsSchema.parse(req.body);
-    const data = await DeviceService.updateDeviceSimSettings(
-      req.device.deviceId,
-      input,
-      req
-    );
-    res.status(200).json({ success: true, data });
-  }
-);
-
-export const getDeviceIncomingSmsConsent = asyncHandler(
-  async (req: Request, res: Response) => {
-    if (!req.device) {
-      throw ApiError.unauthorized("Device authentication required");
-    }
-
-    const data = await DeviceService.getIncomingSmsForwardingConsent(
-      req.device.userId,
-      req.device.deviceId
-    );
-    res.status(200).json({ success: true, data });
-  }
-);
-
-export const updateDeviceIncomingSmsConsent = asyncHandler(
-  async (req: Request, res: Response) => {
-    if (!req.device) {
-      throw ApiError.unauthorized("Device authentication required");
-    }
-
-    const input = incomingSmsConsentSchema.parse(req.body);
-    const data = await DeviceService.setIncomingSmsForwardingConsent(
-      req.device.userId,
-      req.device.deviceId,
-      input.enabled,
-      req
-    );
-    res.status(200).json({ success: true, data });
   }
 );

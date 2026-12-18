@@ -16,9 +16,6 @@ export interface ISmsJob extends Document {
   recipient: string;
   originalRecipient: string;
   messageBody: string;
-  otpExpiresAt?: Date | null;
-  simSubscriptionId?: string | null;
-  actualSimSubscriptionId?: string | null;
   status: SmsJobStatus;
   failureReason?: string;
   attempts: number;
@@ -62,9 +59,6 @@ const smsJobSchema = new Schema<ISmsJob>(
       required: true,
       maxlength: 2000,
     },
-    otpExpiresAt: { type: Date, default: null },
-    simSubscriptionId: { type: String, default: null },
-    actualSimSubscriptionId: { type: String, default: null },
     status: {
       type: String,
       enum: [
@@ -93,12 +87,6 @@ const smsJobSchema = new Schema<ISmsJob>(
 smsJobSchema.index({ campaignId: 1, status: 1 });
 smsJobSchema.index({ deviceId: 1, status: 1 });
 smsJobSchema.index({ userId: 1, createdAt: -1 });
-smsJobSchema.index(
-  { deviceId: 1, createdAt: -1, _id: -1 },
-  { name: "sms_job_device_cursor" }
-);
 smsJobSchema.index({ status: 1, createdAt: 1 });
-smsJobSchema.index({ deviceId: 1, status: 1, sentAt: 1 });
-smsJobSchema.index({ deviceId: 1, status: 1, failedAt: 1 });
 
 export const SmsJob = mongoose.model<ISmsJob>("SmsJob", smsJobSchema);

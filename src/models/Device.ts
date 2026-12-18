@@ -8,19 +8,6 @@ export type DeviceStatus =
   | "suspended";
 export type GatewayState = "on" | "off";
 
-export interface IReportedSim {
-  slot: number;
-  subscriptionId: string;
-  carrier: string;
-  phoneNumber: string | null;
-  networkType: string;
-  signalLevel: number;
-}
-
-export interface IDeviceSim extends IReportedSim {
-  enabled: boolean;
-}
-
 export interface IDeviceHeartbeat {
   batteryLevel?: number;
   isCharging?: boolean;
@@ -29,7 +16,6 @@ export interface IDeviceHeartbeat {
   smsPermissionGranted?: boolean;
   isSmsCapable?: boolean;
   appVersion?: string;
-  backgroundAllowed?: boolean;
   lastSeenAt: Date;
 }
 
@@ -44,9 +30,6 @@ export interface IDevice extends Document {
   deviceTokenHash: string;
   status: DeviceStatus;
   gatewayState: GatewayState;
-  defaultSubscriptionId?: string | null;
-  sims: IDeviceSim[];
-  incomingSmsForwardingEnabled: boolean;
   lastHeartbeat?: IDeviceHeartbeat | null;
   lastSeenAt?: Date | null;
   connectedAt: Date;
@@ -65,21 +48,7 @@ const heartbeatSchema = new Schema<IDeviceHeartbeat>(
     smsPermissionGranted: { type: Boolean },
     isSmsCapable: { type: Boolean },
     appVersion: { type: String },
-    backgroundAllowed: { type: Boolean },
     lastSeenAt: { type: Date, required: true },
-  },
-  { _id: false }
-);
-
-const deviceSimSchema = new Schema<IDeviceSim>(
-  {
-    slot: { type: Number, required: true, min: 0 },
-    subscriptionId: { type: String, required: true, trim: true },
-    carrier: { type: String, required: true, default: "" },
-    phoneNumber: { type: String, default: null },
-    networkType: { type: String, required: true, default: "" },
-    signalLevel: { type: Number, required: true, min: 0, max: 4 },
-    enabled: { type: Boolean, default: true },
   },
   { _id: false }
 );
@@ -122,9 +91,6 @@ const deviceSchema = new Schema<IDevice>(
       enum: ["on", "off"],
       default: "on",
     },
-    defaultSubscriptionId: { type: String, default: null },
-    sims: { type: [deviceSimSchema], default: [] },
-    incomingSmsForwardingEnabled: { type: Boolean, default: false },
     lastHeartbeat: { type: heartbeatSchema, default: null },
     lastSeenAt: { type: Date, default: null },
     connectedAt: { type: Date, default: Date.now },

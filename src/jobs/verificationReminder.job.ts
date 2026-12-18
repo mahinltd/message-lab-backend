@@ -25,9 +25,6 @@ const REMINDER_KEY_PREFIX = "verification_reminder_sent:";
 export async function runVerificationReminderJob(): Promise<JobResult> {
   try {
     const redis = getRedisSafe();
-    if (!redis) {
-      throw new Error("Redis is unavailable for verification reminder deduplication");
-    }
     const now = new Date();
 
     // Find unverified users created within the last 7 days
@@ -69,9 +66,11 @@ export async function runVerificationReminderJob(): Promise<JobResult> {
       if (!reminderLevel) continue;
 
       // Check if this reminder level was already sent
-      const reminderKey = `${REMINDER_KEY_PREFIX}${userId}:${reminderLevel}`;
-      const alreadySent = await redis.exists(reminderKey);
-      if (alreadySent) continue;
+      if (redis) {
+        const reminderKey = `${REMINDER_KEY_PREFIX}${userId}:${reminderLevel}`;
+        const alreadySent = await redis.exists(reminderKey);
+        if (alreadySent) continue;
+      }
 
       // Generate a new verification link
       const crypto = await import("crypto");
@@ -111,7 +110,10 @@ export async function runVerificationReminderJob(): Promise<JobResult> {
         remindersSent++;
 
         // Mark reminder as sent in Redis
-        await redis.set(reminderKey, "1", "EX", 7 * 24 * 60 * 60);
+        if (redis) {
+          const reminderKey = `${REMINDER_KEY_PREFIX}${userId}:${reminderLevel}`;
+          await redis.set(reminderKey, "1", "EX", 7 * 24 * 60 * 60);
+        }
 
         logger.debug(`Verification reminder sent (${reminderLevel})`, {
           userId,
