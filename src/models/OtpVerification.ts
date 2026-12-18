@@ -37,7 +37,7 @@ const otpVerificationSchema = new Schema<IOtpVerification>(
     status: { type: String, enum: ["pending", "verified", "expired", "failed"], default: "pending", index: true },
     attempts: { type: Number, default: 0, min: 0 },
     resendCount: { type: Number, default: 0, min: 0 },
-    expiresAt: { type: Date, required: true, index: true },
+    expiresAt: { type: Date, required: true },
     verifiedAt: { type: Date, default: null },
     smsCampaignId: { type: Schema.Types.ObjectId, ref: "SmsCampaign", default: null },
     deviceId: { type: Schema.Types.ObjectId, ref: "Device", default: null },
